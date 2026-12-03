@@ -1,39 +1,59 @@
 # Security Policy
 
-Bad Apple is a local-first, sovereign AGI runtime. It runs entirely on the user's machine and does not require cloud services after the first model download. This document outlines the security model, boundaries, and known limitations. The full adversary-by-adversary analysis lives in [THREAT_MODEL.md](THREAT_MODEL.md).
+Bad Apple is a local-first runtime. It runs on the user's machine and does not
+require cloud services after the model cache is populated. This document
+describes the implemented security boundaries and their limits. The full
+adversary analysis is in [THREAT_MODEL.md](THREAT_MODEL.md); the source-cited
+fact table is [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md).
 
 ## Threat model
 
 ### In scope
 
-- **Unauthorized access to the local dashboard API.** A malicious local process could call tools, read the audit log, or change runtime settings through `http://127.0.0.1:8787`.
-- **Tool sandbox escape.** A learned or injected tool could attempt filesystem, shell, or network access outside its allowlist.
-- **Data exfiltration.** The runtime must not send prompts, source code, embeddings, or state to remote services.
-- **Resource exhaustion.** Unbounded memory, disk, or CPU usage from runaway generation, tool execution, or model loading.
-- **P2P packet forgery.** A peer on the local network could send unsigned or malicious mesh packets.
-- **Dylib / binary tampering.** A compromised `libBadAppleMLX.dylib`, `libbad_apple.dylib`, or app bundle could crash or mislead the runtime.
-- **Model supply chain.** Poisoned, typosquatted, or adversarially-trained model weights arriving through the download/update path.
-- **Prompt injection.** A document or webpage could inject instructions into the model context.
+- Unauthorized access to the local dashboard API
+  (`http://127.0.0.1:8787`)
+- Tool sandbox escape through a learned or injected tool
+- Data exfiltration of prompts, source, embeddings, or state
+- Resource exhaustion from generation, tools, or model loading
+- P2P packet forgery on the local network
+- Dylib or app-bundle tampering
+- Model supply-chain substitution (upstream `main` moving)
+- Prompt injection through documents or web pages
 
 ### Out of scope
 
-- Physical access to the machine.
-- Compromise of the operating system, compiler toolchain, or Apple Intelligence/MLX frameworks themselves.
-- Network attacks on the host's internet connection outside of Bad Apple's control.
+- Physical access to the machine
+- Compromise of macOS, the compiler toolchain, or Apple's MLX/CoreML frameworks
+- Network attacks outside Bad Apple's control
 
 ## Mitigations
 
-| Threat | Mitigation |
-|--------|------------|
-| Unauthorized dashboard access | `badapple-dashboard` binds to `127.0.0.1:8787` by default; no remote interface is exposed. P2P and dashboard are off by default for air-gap certification. |
-| Tool sandbox escape | The policy engine enforces per-tool allowlists, timeouts, output limits, and approval rules. Filesystem tools run through the `automation_cage` (`openat`/`O_NOFOLLOW`). Untrusted synthesis runs in the `wasm_cage` with bounded fuel, memory, and output. |
-| Data exfiltration | `HF_HUB_OFFLINE=1` is set in the daemon plist. No cloud APIs are called during normal operation. P2P and MCP are off by default. |
-| Resource exhaustion | The Swift `MemoryGovernor` polls macOS memory pressure and purges optional models. Rust UMA reservations and `policy.yaml` limits bound tool execution. The `wasm_cage` refuses oversized modules and halts on fuel exhaustion. |
-| P2P packet forgery | Every mesh packet is HMAC-SHA256 signed and AES-256-GCM encrypted. Peer keys are derived from a local pre-shared key or authenticated exchange. |
-| Dylib tampering | Release builds use `lto`, `codegen-units = 1`, and `panic = "abort"`. The Swift/Rust IPC validates frame lengths, signatures, and nonce freshness. Ad-hoc or Apple Developer ID signing is used depending on the build. |
-| Model supply chain | SHA-256 provenance manifests per model; `config.json` hash verified on each load; `BADAPPLE_MODEL_REVISION` pins upstream commits. Provenance verifies origin, not behavior — IFY and the ledger watch what the model *does* after install. |
-| Prompt injection | Workspace and document text is embedded and truncated. The output firewall scans generated text for secrets and redacts matches. The policy engine requires explicit user approval for destructive actions. |
-| Secret leakage | The audit ledger redacts secrets, emails, SSNs, phones, API keys, and long random tokens before writing. No API keys are required for core operation. |
+| Threat | Implemented mitigation | Source |
+|---|---|---|
+| Unauthorized dashboard access | Loopback bind; bearer token on every `/api/*`; CSRF on mutating calls; non-loopback `Host` rejected | `badapple-dashboard.rs:89-92`, `:129-171`, `:187-204`, `:248-269`, `:355-372` |
+| Tool sandbox escape | Per-tool policy, timeouts, output limits, approvals; `openat`/`O_NOFOLLOW` cage; fuel-metered WASM | `policy.yaml`, `automation_cage_impl.rs`, `wasm_cage.rs` |
+| Data exfiltration | `HF_HUB_OFFLINE=1` in the shipped plist; P2P/MCP opt-in; `badapple cert` checks for external sockets | `com.badapple.mlx.plist:88`, `coyote/cert.cy:95-129` |
+| Resource exhaustion | Memory governor; UMA reservations; bounded tool execution; WASM fuel | `AGENTS.md`, `wasm_cage.rs` |
+| P2P packet forgery | HMAC-SHA256 handshake, AES-256-GCM frames, nonce checks | `p2p_crypto.rs`, `AGENTS.md` |
+| Dylib tampering | `lto`, `codegen-units=1`, `panic=abort`; frame length/signature/nonce validation; ad-hoc or Developer ID signing | `Cargo.toml`, `bad_apple_ipc.rs`, `build_bad_apple_menu_bar.sh:454-469` |
+| Model supply chain | SHA-256 provenance manifests; `config.json` hash checked on load; `BADAPPLE_MODEL_REVISION` available | `AGENTS.md`, `BadAppleEngineDaemon.swift` |
+| Prompt injection | Context truncation; output firewall; approval gate for destructive actions | `BadAppleSecurity.swift`, `policy.yaml` |
+| Secret leakage | Ledger redaction before hashing; no API keys required for core operation | `BadAppleSecurity.swift:36-44`, `:94` |
+
+### Dashboard is authenticated
+
+Earlier versions of this file said the dashboard had "no authentication" and
+that any local process could use it. That is no longer true and was already
+false when the token/CSRF code landed:
+
+- `BADAPPLE_DASHBOARD_TOKEN`, or a persisted
+  `/var/lib/bad_apple/dashboard.token` (mode 0600), is required as
+  `Authorization: Bearer <token>` on every `/api/*` route.
+- Mutating calls require `X-CSRF-Token` from `GET /api/csrf`.
+- The server rejects any request whose `Host` is not `127.0.0.1`, `localhost`,
+  or `::1`.
+
+Static and index routes remain open, but they contain no state.
 
 ## Data flow
 
@@ -41,7 +61,7 @@ Bad Apple is a local-first, sovereign AGI runtime. It runs entirely on the user'
 User prompt / menu bar / dashboard
                 │
                 ▼
-    badapple CLI / gatekeeper
+    badapple CLI / gatekeeper  (SLICKS v1/v2)
                 │
                 ▼
     badapple-engine (Swift MLX daemon)
@@ -58,16 +78,33 @@ User prompt / menu bar / dashboard
   Filesystem / shell / Shortcuts / AppleScript
 ```
 
-No data leaves the machine unless the user explicitly enables a P2P peer or downloads a model from Hugging Face.
+No data leaves the machine unless the user enables a P2P peer, enables MCP, or
+runs an install-time model download. The shipped plist is offline-only for
+the Hub.
 
 ## Reporting
 
-Report vulnerabilities via GitHub private security advisory on the repository, or directly to the author through LinkedIn DM. Do not open public issues for undisclosed vulnerabilities. A response is targeted within 72 hours.
+Report vulnerabilities via a GitHub private security advisory on the
+repository, or directly to the author through LinkedIn DM. Do not open public
+issues for undisclosed vulnerabilities. A response is targeted within 72 hours.
 
 ## Known limitations
 
-- The runtime runs as the user who starts it and has the same filesystem permissions. It does not use macOS sandbox entitlements.
-- The `badapple-dashboard` HTTP server has no authentication. Any local process on the machine can access `http://127.0.0.1:8787` while the dashboard is running.
-- The consumer release is unsigned and not notarized by default. Users must strip Gatekeeper quarantine manually for direct-download zips, or install via the Homebrew Cask which does this in `postflight`.
-- Model weights are downloaded once from Hugging Face at first use. The daemon is configured for offline mode after the initial cache is populated.
-- The app is not yet tested on a clean-machine VM. A notarized DMG is planned but not the default artifact.
+- The runtime runs as the user who starts it and inherits that user's
+  filesystem permissions. It does not use macOS sandbox entitlements.
+- The dashboard is installed by default and listens on loopback. It is
+  authenticated, but any process that can read
+  `/var/lib/bad_apple/dashboard.token` can use it.
+- The consumer release is unsigned and not notarized by default. Direct
+  downloads require stripping the quarantine flag; the Homebrew cask does this
+  in `postflight`. Ad-hoc signatures change the code hash per build and can
+  reset TCC grants.
+- Model weights are downloaded once at install/first use. The shipped plist
+  then sets `HF_HUB_OFFLINE=1`.
+- `BADAPPLE_MODEL_REVISION` is empty in the shipped plist, so the upstream
+  `main` ref is still the effective revision. Pinning a commit hash is
+  recommended and is tracked as a release blocker.
+- The app has not been validated on a clean-machine VM in this repository.
+  A notarized DMG is planned but is not the default artifact.
+- `.cargo/config.toml` sets `target-cpu=native`, so local release binaries are
+  not portable across Mac models and are not reproducible.

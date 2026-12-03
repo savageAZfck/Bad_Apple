@@ -17,10 +17,10 @@ The shipped daemon plist pins `BADAPPLE_MAIN_MODEL=mlx-community/Qwen3-8B-4bit` 
 | Target LLM (shipped launchd default) | `mlx-community/Qwen3-8B-4bit` | ~4.7 GB | General chat, tool reasoning, voice |
 | Target LLM (code default / fallback) | `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` | ~4.2 GB | Coding, general chat, and tool reasoning |
 | Target LLM (switchable) | `caiovicentino1/Qwen3.5-9B-HLWQ-MLX-4bit` | ~6.2 GB | Heavier general reasoning: `badapple model use <ref>` |
-| Speculative draft (armed) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Resident draft model — proposes tokens, the 7B verifies; `BADAPPLE_SPECULATIVE_DRAFT` in the daemon plist |
-| Fast tier (config-gated) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Optional instant-answer tier; needs `BADAPPLE_FAST_TIER=1` + `BADAPPLE_FAST_MODEL` set |
+| Speculative draft (not armed in the shipped plist) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | `BADAPPLE_SPECULATIVE_DRAFT` is empty in `com.badapple.mlx.plist:45`; set it to this model to enable drafting |
+| Fast tier (off in the shipped plist) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Optional instant-answer tier; `BADAPPLE_FAST_TIER=0` and `BADAPPLE_FAST_MODEL` is set in the plist (`:77-82`) |
 | RAG embeddings | `BAAI/bge-small-en-v1.5` | small | Local sentence-transformer on CPU |
-| TTS voice | `en_US-amy-medium` (default) | small | Native AVFoundation TTS server (`badapple-tts`) |
+| TTS voice | `Best` (resolved by AVFoundation or Piper `voices/`) | small | Native AVFoundation TTS server (`badapple-tts`) |
 
 All models are downloaded and cached on the Mac. At runtime, **no prompt, response, or action leaves the machine**.
 
@@ -334,9 +334,9 @@ New flags:
 
 - **Client socket (via gatekeeper)**: `/var/run/badapple/substrate.sock`
 - **MLX socket**: `/var/run/badapple/substrate_mlx.sock`
-- **Logs**: `/var/log/bad_apple_mlx_server.log`
+- **Logs**: `/var/lib/bad_apple/mlx_server.log` (shipped plist)
 - **Conversation & memory**: `~/.bad_apple/`
-- **RAG index**: `/var/lib/bad_apple/knowledge`
+- **RAG index**: `/var/lib/bad_apple/grounded_index` (redb)
 
 ---
 
@@ -380,15 +380,15 @@ target/release/badapple -n 240 "Write me a poem about bare metal"
 
 | Variable | Default / Current | Purpose |
 |---|---|---|
-| `BADAPPLE_MAIN_MODEL` | `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` | Target model for all modes |
-| `BADAPPLE_DRAFT_MODEL` | (none) | Legacy DFlash draft for the 9B target (unused) |
-| `BADAPPLE_SPECULATIVE_DRAFT` | (none) | Enable `mlx-lm` speculative decoding with an auto-detected small draft |
-| `BADAPPLE_NUM_DRAFT_TOKENS` | `2` | Tokens to draft per verification step |
-| `BADAPPLE_MAX_KV_SIZE` | `2048` (installer default on 16 GB) | Max KV cache size in tokens |
+| `BADAPPLE_MAIN_MODEL` | `mlx-community/Qwen3-8B-4bit` (shipped plist); `Qwen2.5-Coder-7B-Instruct-4bit` when unset | Target model for all modes |
+| `BADAPPLE_DRAFT_MODEL` | (empty) | Legacy DFlash draft for the 9B target (unused) |
+| `BADAPPLE_SPECULATIVE_DRAFT` | (empty) | Enable `mlx-lm` speculative decoding with an auto-detected small draft |
+| `BADAPPLE_NUM_DRAFT_TOKENS` | installer: 2 on ≥8 GB, 0 below | Tokens to draft per verification step |
+| `BADAPPLE_MAX_KV_SIZE` | installer: 8192 on ≥8 GB, 1024 below | Max KV cache size in tokens |
 | `BADAPPLE_PREFILL_STEP_SIZE` | `2048` (installer default on 16 GB) | Max tokens to prefill in one step |
 | `BADAPPLE_DFLASH_QUANTIZE_KV` | `1` | Quantize key/value cache |
 | `BADAPPLE_PROMPT_FILE` | `prompt.txt` | Hot-reloadable system prompt |
-| `BADAPPLE_TTS_VOICE` | `en_US-amy-medium` | Default TTS voice |
+| `BADAPPLE_TTS_VOICE` | `Best` | Default TTS voice |
 
 ---
 

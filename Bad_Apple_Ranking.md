@@ -75,7 +75,7 @@ Bad Apple can run tools against the local filesystem and system without leaving 
 
 ### 5. Human-in-the-Loop Approval Workflow
 
-Destructive tools (`run_shell`, `run_applescript`, `write_file`, `index_documents`) are **proposed, not executed**. The user must approve each one with `approve <id>` unless `BADAPPLE_AUTOPILOT=1` is set or autopilot is toggled on from the menu bar. The policy engine reads ~80 per-tool rules from `policy.yaml`.
+Destructive tools (`run_shell`, `run_applescript`, `write_file`, `index_documents`) are **proposed, not executed**. The user must approve each one with `approve <id>` unless `autopilot: true` is set in `policy.yaml` or autopilot is toggled on from the menu bar. The policy engine reads 79 per-tool rules from `policy.yaml`.
 
 ### 6. Retrieval-Augmented Generation (RAG) and Memory
 

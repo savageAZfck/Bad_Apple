@@ -4,6 +4,10 @@
 
 SLICKS (Secure Local IPC for Knowledge and Execution Services) is the authenticated Unix domain socket protocol used by Bad Apple for all communication between the CLI, menu bar app, and system daemons.
 
+This spec is checked against `src/bad_apple_ipc.rs` and
+`src/bin/gatekeeper.rs`. Limits and paths below cite those files; the canonical
+fact table is [../SOURCE_OF_TRUTH.md](../SOURCE_OF_TRUTH.md).
+
 ## Versions
 
 | Version | Authentication | Key Material |

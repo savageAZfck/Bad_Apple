@@ -4,6 +4,10 @@ Plain-English handbook for installing and using Bad Apple on a Mac. If you only
 read three sections, read **Trust and sudo**, **Installing**, and **Talking to
 her**.
 
+Every concrete number, path, and command here is cross-checked against the
+source in [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md). Where this guide and that
+file disagree, that file wins.
+
 ## What Bad Apple is
 
 Bad Apple is a personal AI that lives entirely on your Mac. She is not a
@@ -63,10 +67,10 @@ without your yes.
 
 ## Installing
 
-Requirements: Apple Silicon Mac (M1 or newer), macOS 26+, **8 GB RAM minimum**
-(16 GB more comfortable), ~40 GB free disk, and [Homebrew](https://brew.sh)
-installed. On macOS 27 her organ checks run on the Apple Neural Engine; on
-26.x they automatically run on CPU instead — everything else works the same.
+Requirements: Apple Silicon Mac (M1 or newer), macOS 26+, **6 GB RAM minimum
+(8 GB recommended, 16 GB comfortable)**, ~40 GB free disk, and
+[Homebrew](https://brew.sh) installed. These match
+`src/platform/apple_desktop/first_run_preflight.sh:20-24`.
 
 Open the **Terminal** app (Applications → Utilities), then run:
 
@@ -75,12 +79,11 @@ brew tap savageAZfck/bad-apple https://github.com/savageAZfck/homebrew-bad-apple
 brew install --cask bad-apple
 ```
 
-If you are on **macOS 26 or lower**, use `bad-apple-native` instead — the
-same organism with the organ layer running natively in Rust instead of
-through the Coyote VM. The standard build's ANE organ emitter is rejected
-by the loader on those versions; the native build runs the same organs on
-the Neural Engine through a different emission path (with CPU classify as
-the fallback). Same commands, same behavior:
+There is also a `bad-apple-native` cask. It installs the native organ path
+from a `-native-unsigned.zip` and currently tracks version **0.9.9**
+(`homebrew-bad-apple/Casks/bad-apple-native.rb:2-7`), while the standard cask
+tracks **1.0.0**. Use it only if you specifically want that build; the
+standard cask is the current release.
 
 ```bash
 brew install --cask bad-apple-native
@@ -126,7 +129,9 @@ badapple "What can you do?"
 badapple -n 200 "Write me a haiku about bare metal"
 ```
 
-`-n` sets the maximum answer length. `badapple --help` lists everything.
+`-n` sets the maximum answer length. `badapple --help` lists the global
+options and the most common subcommands; the full dispatch table is in
+[SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) §3.
 
 ### From the menu bar
 
@@ -164,9 +169,12 @@ boundary). That is the system working, not a bug.
 
 ## Models
 
-She ships with a main brain (a ~5 GB model file) that fits any modern Apple
-Silicon Mac. Bigger brains exist in the catalog — the Models page greys out
-anything your RAM cannot hold, so you cannot pick a model that will not fit.
+She ships with the Qwen3-8B 4-bit main brain loaded by the launchd plist
+(`src/platform/apple_bridge/com.badapple.mlx.plist:32`), which fits any modern
+Apple Silicon Mac. The code-level fallback, used only when
+`BADAPPLE_MAIN_MODEL` is unset, is Qwen2.5-Coder-7B 4-bit
+(`BadAppleEngineDaemon.swift:30`). Bigger brains exist in the catalog — the
+Models page greys out anything your RAM cannot hold.
 
 To switch: menu bar → **GPU Brain Model**, or Dashboard → Models → Switch, or
 `badapple model list` then `badapple model use <model-id>`.
@@ -176,7 +184,10 @@ Other model commands: `model scan` (find downloaded weights), `model verify`
 
 ## Personas
 
-Switchable personalities: default, cali, curious, wicket, genz, drill, midwest.
+Switchable personalities, as defined in `personas.json`:
+**cali** (the shipped default in the launchd plist, `com.badapple.mlx.plist:70`),
+curious, wicket, genz, drill, and midwest. There is no `default` key in
+`personas.json`.
 
 ```bash
 badapple "switch to cali"
@@ -251,7 +262,7 @@ install time. Type `badapple` with no arguments to see the built-in usage.
 | `badapple status` | Daemon and organ health |
 | `badapple --doctor` | Full diagnostic report |
 | `badapple --crash-report` | Bundle a bug report (asks consent before sending) |
-| `badapple cert` | Verify the ledger + checkpoint signatures |
+| `badapple cert` | Run the 21-check air-gap, ledger, cage, crypto, and mesh suite |
 | `badapple receipts` | Signed verdict receipts |
 | `badapple export-proof [dir]` | Export the audit proof bundle |
 | `badapple demo [full]` | Guided walkthrough of the organs |

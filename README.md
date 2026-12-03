@@ -10,7 +10,9 @@
 > models are cached, inference needs no network. Under full air-gap,
 > `badapple cert` asserts the daemon holds **zero** network sockets.
 >
-> Don't trust this README. Verify it.
+> Don't trust this README. Verify it against
+> [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md), which cites the file and line for
+> every command, path, default, and limit described here.
 
 ---
 
@@ -85,11 +87,12 @@ request, the `brain` field on the inference route selects `ane`, `gpu`, or
 `auto` — drive it directly with
 `cargo run --release --example ane_route_probe -- ane`.
 
-Prefer not to build the artifact? A prebuilt `qwen3b` shard bundle ships on
-the release — reassemble and point the control file at it:
+Prefer not to build the artifact? A prebuilt ANE bundle exists on the
+`v0.9.3` and `v0.9.6` releases only; the current `v1.0.0` release does not
+include one. Reassemble an older bundle and point the control file at it:
 
 ```bash
-# in the release downloads dir:
+# in the release downloads dir (older releases only):
 cat Bad_Apple-*-ane-artifact.zip.* > ane-artifact.zip
 unzip ane-artifact.zip -d ~/.bad_apple/ane/
 echo "$HOME/.bad_apple/ane/qwen3b_v2/conversion_manifest.json" > ~/.bad_apple/ane_brain
@@ -105,7 +108,7 @@ against live subsystem state — nothing is scripted:
   ────────────────────────────
 
   Verifying my chain...        8726 attested actions, tip 378f8a4452869859…
-  Checking my air gap...       16 checks, zero network sockets — clean
+  Checking my air gap...       21 checks, zero network sockets — clean
   Consulting my watchdog...    IFY is gestation — watching, brake-only
   Reading my vitals...         Secure Enclave signing — identity is hardware-bound
   Checking my sovereign seal... 8634 entries sealed · secure-enclave
@@ -129,14 +132,16 @@ against live subsystem state — nothing is scripted:
 
 `export-proof` bundles the sovereign ledger (`ledger.sovereign.jsonl`), its
 Secure Enclave-signed checkpoint, and verification instructions. The sealed
-segments verify **without any key material** — using the published
-[`sovereign_ledger`](https://crates.io/crates/sovereign_ledger) crate or the
-zero-dependency JS verifier:
+segments verify **without any key material**, using the published
+[`sovereign_ledger`](https://crates.io/crates/sovereign_ledger) crate.
 
-```sh
-node verify.mjs ledger.sovereign.jsonl --public
-# public verification passed: 8634 sealed entries in 1 segments, 1 unsealed
-# anchor: secure-enclave
+```bash
+badapple export-proof ./proof-bundle
+badapple-sovereign --checkpoint
+# The bundle's VERIFY.md points at the zero-dependency JS verifier in the
+# sovereign_ledger repo (verifiers/js/verify.mjs). That file is not shipped in
+# this repository; use it from there, or call
+# sovereign_ledger::seal::verify_public from Rust.
 ```
 
 You can post your AI's receipts and let strangers check them. That is the point.
@@ -161,6 +166,15 @@ trip Gatekeeper; the bundled `strip_quarantine.sh` handles this locally.
 
 ### From source (unsigned, no Apple Developer ID needed)
 
+> **Known build blockers (verified 2026-12-03):** plain `cargo build --release`
+> fails because six `[[bin]]` targets point at files that are not in the tree,
+> and the `coyote` dependency is an absolute path whose crate is now named
+> `coyote-lang` while the dependency key is still `coyote`. A targeted
+> `--bin` build also resolves `coyote` and fails. See
+> [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) §14 for the exact errors. The
+> commands below describe the intended path once those manifest defects are
+> fixed.
+
 ```bash
 cargo build --release
 BADAPPLE_NO_SIGN=1 src/platform/apple_desktop/build_bad_apple_menu_bar.sh
@@ -168,9 +182,10 @@ sudo src/platform/apple_desktop/strip_quarantine.sh
 osascript -e 'do shell script "cd /path/to/bad_apple && src/platform/apple_bridge/install_badapple_platform.sh --install --unsigned-install" with administrator privileges'
 ```
 
-**Hardware:** Apple Silicon (M1+). 8 GB unified memory minimum, 16 GB
-recommended — both brains resident plus senses fits in 16. ~45 GB free disk
-for models, ANE artifacts, and state.
+**Hardware:** Apple Silicon (M1+). The installer enforces **6 GB unified memory
+minimum**, recommends **8 GB**, and calls **16 GB** comfortable — both brains
+resident plus senses fits in 16. It requires **40 GB free disk** for models,
+ANE artifacts, and state (`first_run_preflight.sh:20-24`).
 
 **First run:** on a machine with no weights cache the daemon automatically
 pulls the GPU brain (~4-6 GB) during install and the readiness check waits
@@ -204,7 +219,7 @@ badapple CLI / menu bar / voice / dashboard (127.0.0.1:8787)
    ├─ Senses:     eyes (screen → VLM narration) · ears (Whisper ASR)
    │              · clipboard · meeting capture · workspace watcher
    ├─ RAG, semantic cache, native embeddings
-   ├─ Policy engine (80+ per-tool rules) + human-in-the-loop approvals
+   ├─ Policy engine (79 per-tool rules in the shipped policy.yaml) + approvals
    ├─ Council of Minds — 14 deterministic seats vote on gated actions
    ├─ Agent loop with failure replanning + native task board (⌘T)
    ├─ Vigilance: watchers · standing orders · calendar lookahead ·
@@ -314,6 +329,7 @@ BADAPPLE_NO_SIGN=1 src/platform/apple_desktop/build_bad_apple_menu_bar.sh
 
 ## Documentation
 
+- [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) — every command, path, default, and limit, with file:line citations
 - [THREAT_MODEL.md](THREAT_MODEL.md) — adversary classes, defenses, residuals
 - [SECURITY.md](SECURITY.md) — security posture and reporting
 - [ARCHITECTURE.md](ARCHITECTURE.md) — component topology and invariants

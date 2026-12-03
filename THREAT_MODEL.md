@@ -66,7 +66,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 - SLICKS v1 (HMAC challenge-response, nonce-bound, prompt-bound) or v2 (Secure Enclave-signed) required on the substrate socket
 - Frame-length validation, nonce freshness, replay rejection
 
-**Honest residual risk:** `badapple-dashboard` binds loopback with **no authentication** — any local process can reach it while running (stated in SECURITY.md). A compromised same-user process that also defeats SLICKS would have tool access; this is the strongest reason to run IFY + ledger verification continuously — the *attempt* leaves a record.
+**Honest residual risk:** `badapple-dashboard` binds loopback and requires a bearer token plus CSRF on mutating routes, but a same-user process that can read `/var/lib/bad_apple/dashboard.token` can still use it. A compromised same-user process that also defeats SLICKS would have tool access; this is the strongest reason to run IFY + ledger verification continuously — the *attempt* leaves a record.
 
 ### 3. Supply chain adversary
 
@@ -75,7 +75,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 **Controls:**
 - Model provenance: SHA-256 manifest per model; `config.json` hash verified on each load; revision pinning via `BADAPPLE_MODEL_REVISION`
 - Releases are cosign-signed; `update_bad_apple.sh` signature-verifies before installing
-- cargo deny/audit in CI; `paste` is the one known unmaintained transitive dep (via candle/metal/tokenizers)
+- `cargo audit` runs in CI (`ci.yml:35-38`); `cargo deny` is configured in `deny.toml` but is **not** wired into CI. `paste` is the one known unmaintained transitive dep (via candle/metal/tokenizers)
 - Guardian self-repair only re-fetches — it does not accept foreign binaries
 
 **Honest residual risk:** provenance verifies *origin, not behavior*. A bit-perfect model can still be a weak or adversarially-trained brain — checksums cannot see inside weights. The backstop is behavioral: the ledger attests actions and IFY watches the brain's *output*, so a brain acting wrong is detectable even when its file verified.

@@ -1,48 +1,51 @@
 # Verifiable sovereignty: proving Bad Apple's audit trail, not just asserting it
 
-Most local AI tools ask you to trust their logs. Bad Apple's audit ledger is
-built so you don't have to — you can verify it yourself, with a tool short
-enough to read in five minutes, using only a small, auditable verifier and
-basic elliptic-curve math.
+Bad Apple's audit ledger is built so you do not have to trust its logs. The
+implementation described here exists in the source; the canonical paths and
+commands are in [../SOURCE_OF_TRUTH.md](../SOURCE_OF_TRUTH.md).
 
 ## The three layers
 
-1. **Hash-chained ledger** (`AuditLedger` in the Swift security module, always on unless
-   private mode is enabled). Every query, tool call, cache hit, and response
-   is appended to `/var/lib/bad_apple/ledger.jsonl` with each entry's hash
-   depending on the previous entry's hash. Editing or deleting any entry
+1. **Hash-chained ledger** (`BadAppleAuditLedger` in
+   `src/platform/apple_desktop/BadAppleSecurity.swift`). Every query, tool
+   call, cache hit, and response is appended to
+   `/var/lib/bad_apple/ledger.jsonl`. Each entry's `hash` covers
+   `{ts, type, data, prev_hash}` (`:105-135`), so editing or deleting an entry
    breaks every hash after it.
 
    **Limitation:** a hash chain alone only proves *internal consistency*. An
    attacker with write access to the ledger file (root, or a compromised
-   daemon) can rewrite history *and* recompute every downstream hash, and
-   the chain will look perfectly valid. Hash chains protect against sloppy
-   tampering, not a determined attacker with file access.
+   daemon) can rewrite history *and* recompute every downstream hash, and the
+   chain will look valid. Hash chains protect against sloppy tampering, not a
+   determined attacker with file access.
 
-2. **Secure Enclave checkpoint** (`AuditLedger.sign_checkpoint()`, triggered
-   from the menu bar or on a schedule). Signs the current chain tip hash
-   and entry count with this device's Secure Enclave identity key — the same
-   non-extractable hardware key used for SLICKS v2 authentication and model
-   provenance. Writes `/var/lib/bad_apple/ledger_checkpoint.json`.
+2. **Signed checkpoint.** `badapple-sovereign` re-verifies the primary chain
+   and writes an independent HMAC-SHA256–chained copy at
+   `/var/lib/bad_apple/ledger.sovereign.jsonl`. It then signs checkpoints for
+   both chains through the identity agent (Secure Enclave):
+
+   - `/var/lib/bad_apple/ledger_checkpoint.json` — source tip + Merkle root
+   - `/var/lib/bad_apple/ledger.sovereign.checkpoint.json` — sovereign tip +
+     Merkle root
+
+   The `com.badapple.checkpoint` LaunchAgent runs it daily. `badapple cert`
+   fails if the sovereign checkpoint is missing or older than 36 hours
+   (`coyote/cert.cy:331-371`).
 
    This closes the gap above: forging a new checkpoint after rewriting the
-   chain requires the actual Secure Enclave private key material, which
-   cannot be extracted from the hardware, even by the OS or a root process.
-   A checkpoint is a snapshot: it vouches for the chain *up to that point*,
-   signed at a specific time, by a specific device.
+   chain requires the actual Secure Enclave private key material, which cannot
+   be extracted from the hardware. A checkpoint is a snapshot: it vouches for
+   the chain *up to that point*.
 
-3. **Standalone verifier** (`tools/verify-ledger`). Imports nothing from
-   Bad Apple's codebase — only a small P-256 signature implementation. You do not
-   need Bad Apple installed, running, or trusted to use it. Point it at an
-   exported `ledger.jsonl` and (optionally) `ledger_checkpoint.json`:
+3. **Public export.** `badapple export-proof [dir]` writes a self-contained
+   bundle containing the sovereign ledger, its signed checkpoint, and
+   verification instructions (`src/bin/badapple.rs:2191-2324`). The sealed
+   segments verify without any key material using the published
+   [`sovereign_ledger`](https://crates.io/crates/sovereign_ledger) crate.
 
-   ```bash
-   target/release/verify-ledger /path/to/ledger.jsonl \
-       --checkpoint /path/to/ledger_checkpoint.json
-   ```
-
-   It reports the exact line where tampering occurred, if any, and whether
-   the checkpoint's signature is valid against the recomputed chain tip.
+   `badapple receipts` prints a proof card (attested-action count, organism
+   age, chain tip, sovereign seal, watchdog phase, identity)
+   (`badapple.rs:2110-2190`).
 
 ## What this setup can and cannot prove
 
@@ -56,42 +59,42 @@ basic elliptic-curve math.
 **Cannot prove:**
 - That the *content* of a logged entry reflects ground truth about the OS —
   the ledger records what Bad Apple's own code reported doing.
-- Anything about entries added after the checkpoint you're checking against.
-  A checkpoint only vouches for the chain up to its own tip; sign a new one
-  periodically (or before handing off a ledger for review) to extend the
-  window of proof.
-- Anything if the genesis point itself was chosen by an adversary — the
-  chain is only as trustworthy as when you first captured a checkpoint.
-
-## How this compares
-
-Other local-agent projects (Cognithor's "TRUST-1..10 signed receipts," for
-example) describe signed audit trails, but the receipts are generally
-verifiable only by trusting the tool's own runtime. Bad Apple's checkpoint
-is deliberately built to be checked by a party who trusts nothing about Bad
-Apple except elliptic-curve arithmetic and the device's public key — which
-is exactly the trust model a security-conscious user, auditor, or journalist
-actually needs.
+- Anything about entries added after the checkpoint you are checking against.
+  Sign a new one periodically.
+- Anything if the genesis point itself was chosen by an adversary — the chain
+  is only as trustworthy as when you first captured a checkpoint.
 
 ## Practical usage
 
-The ledger checkpoint, chain verification, and certification tools are being
-ported to Rust and are not currently available from the command line. In the
-meantime, the ledger files can be inspected directly and
-`target/release/badapple --doctor` reports socket/process health.
-
 ```bash
-# Sign a checkpoint of the current ledger state (do this before handing off
-# a ledger for review, or on a schedule).
-# target/release/badapple audit checkpoint     # coming soon
+# Re-verify the primary chain and write the sealed sovereign copy + checkpoints
+badapple-sovereign
 
-# Ask the live daemon to verify the chain (convenience path).
-# target/release/badapple audit verify         # coming soon
+# Re-verify + re-sign only
+badapple-sovereign --checkpoint
 
-# Independently verify without trusting the daemon at all.
-# target/release/verify-ledger /var/lib/bad_apple/ledger.jsonl \
-#     --checkpoint /var/lib/bad_apple/ledger_checkpoint.json
+# Print the proof card
+badapple receipts
 
-# Also exercised automatically by the air-gap certification suite:
-# target/release/cert-suite                      # coming soon
+# Export a self-contained verification bundle
+badapple export-proof ./proof-bundle
+
+# Run the 21-check certification suite
+badapple cert
+
+# Walk the primary chain locally
+badapple --doctor
 ```
+
+There is **no** shipped `target/release/verify-ledger` binary and no
+`badapple audit` subcommand. Earlier versions of this document described both
+as "coming soon"; neither is a dispatch arm in `src/bin/badapple.rs:131-430`.
+Use `badapple-sovereign` / `export-proof` / `receipts` instead.
+
+## Comparison
+
+Other local-agent projects describe signed audit trails, but the receipts are
+generally verifiable only by trusting the tool's own runtime. Bad Apple's
+sovereign chain and checkpoint are designed to be checked by a party who
+trusts nothing about Bad Apple except elliptic-curve arithmetic and the
+device's public key.

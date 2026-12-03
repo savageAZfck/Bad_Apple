@@ -113,7 +113,7 @@ osascript -e 'do shell script "launchctl unload /Library/LaunchDaemons/com.badap
 Wait ~45 s for the model bundle and embedding model to load. Check the tail of the log:
 
 ```bash
-tail -n 20 /var/log/bad_apple_mlx_server.log
+tail -n 20 /var/lib/bad_apple/mlx_server.log
 ```
 
 ## Keep the menu bar running
@@ -221,9 +221,9 @@ target/release/badapple firewall status    # patterns, artifact, freshness
 ## Hash-chained audit ledger
 
 Every query, tool call, cache hit, and response is appended to
-`/var/lib/bad_apple/ledger.jsonl` with SHA-256 chaining.  Verify the chain with
-`target/release/badapple --doctor` or the standalone `verify-ledger` tool when
-available.
+`/var/lib/bad_apple/ledger.jsonl` with SHA-256/HMAC chaining. Verify the chain
+with `target/release/badapple --doctor` or `badapple cert`. There is no
+standalone `verify-ledger` binary in the tree.
 
 Secrets, emails, SSNs, phones, API keys, and long random tokens are redacted
 before writing.
@@ -982,7 +982,7 @@ Internals:
 target/release/badapple cert
 ```
 
-Returns a JSON summary and exits non-zero on any failed check. The same suite runs as `cargo test --release` via `tests/cert_suite.rs`.
+Returns a JSON summary and exits non-zero on any failed check. `badapple cert` runs the embedded Coyote program `coyote/cert.cy` (21 checks). `tests/cert_suite.rs` instead calls the separate Rust implementation in `src/cert.rs` (22 checks); they are not the same suite.
 
 P2P sync and HuggingFace hub are disabled by default for certification:
 
@@ -994,7 +994,7 @@ P2P sync and HuggingFace hub are disabled by default for certification:
 
 ```bash
 # live log
-tail -n 20 /var/log/bad_apple_mlx_server.log
+tail -n 20 /var/lib/bad_apple/mlx_server.log
 
 # memory pressure on macOS
 memory_pressure
@@ -1051,13 +1051,13 @@ The platform plists are templates using `__BADAPPLE_ROOT__`, `__CONSOLE_USER__`,
 Set in `src/platform/apple_bridge/com.badapple.mlx.plist`:
 
 - `BADAPPLE_DFLASH=0` — DFlash is off for this quant. DFlash's larger draft model is too heavy to beat the verification overhead, so plain `mlx-lm` is faster overall.
-- `BADAPPLE_SPECULATIVE_DRAFT` — set to a cached MLX-LM draft model (e.g. `mlx-community/Qwen2.5-0.5B-Instruct-4bit`) or `auto` to scan the HF cache. Loaded at startup as the main model's draft and held resident across queries. The shipped `com.badapple.mlx.plist` arms it with the 0.5B; empty disables. `BADAPPLE_NUM_DRAFT_TOKENS` (default 2) sets proposals per verify round. Note: `draft_accept_pct` in `--json` metrics only populates for internal MTP heads, not external drafts — it reads 0.0 on this config.
+- `BADAPPLE_SPECULATIVE_DRAFT` — set to a cached MLX-LM draft model (e.g. `mlx-community/Qwen2.5-0.5B-Instruct-4bit`) or `auto` to scan the HF cache. Loaded at startup as the main model's draft and held resident across queries. The shipped `com.badapple.mlx.plist` leaves it **empty** (`:45-46`); empty disables drafting. `BADAPPLE_NUM_DRAFT_TOKENS` (default 2) sets proposals per verify round. Note: `draft_accept_pct` in `--json` metrics only populates for internal MTP heads, not external drafts — it reads 0.0 on this config.
 - `BADAPPLE_PREFIX_CACHE=1` — on by default. `BadAppleInference` evaluates the stable persona/identity prefix once (probe via an in-system-message sentinel so the boundary is history-agnostic), checks the KV cache out per turn, verifies the boundary token-exact, and trims back after generation. Keyed by `modelId + head`; set `0` to disable. Metrics surface `prefix_cache` as `off`/`miss`/`warm`/`hit`. Measured ~47% lower wall time on short queries.
 - `BADAPPLE_NUM_DRAFT_TOKENS=2` — number of tokens the draft model generates per verification step. Runtime command: `set draft tokens to 4`.
 
 In `src/platform/apple_desktop/BadAppleEngineDaemon.swift` (the native `badapple-engine` daemon):
 
-- `prefill_step_size=4096` and `max_kv_size=4096` are the code defaults, but `install_badapple_platform.sh` lowers them to `2048` on 8 GB and 16 GB Macs to stay inside unified memory. This is the live default on a 16 GB machine.
+- `prefill_step_size` defaults to 4096 and `max_kv_size` to 8192 in the daemon (`BadAppleEngineDaemon.swift:1284-1285`), but `install_badapple_platform.sh` sets `8192/2048/2` on ≥8 GB Macs and `1024/1024/0` below 8 GB (`install_badapple_platform.sh:24-36`).
 - System prompt is hot-reloaded from `prompt.txt`; keep it compact to minimize TTFT.
 
 ## Common gotchas
@@ -1065,8 +1065,8 @@ In `src/platform/apple_desktop/BadAppleEngineDaemon.swift` (the native `badapple
 - `BAD_APPLE.md` is the live technical doc; keep it in sync with the architecture and the latest benchmark numbers.
 - `BAD_APPLE_BUYERS.md` is the buyer-facing doc; commit it when the numbers change.
 - The 4B voice bundle has been removed in favor of the unified main brain; do not reintroduce it.
-- `cargo fmt --check` is now clean; run `cargo fmt` and `cargo build --release` after Rust changes.
-- Verification: `cargo fmt --check && cargo clippy --release --tests && cargo test --release` must all pass before committing. There are 103 Rust unit tests and 15 integration tests across `tests/*.rs`.
+- `cargo fmt --check` is **not** clean today (it fails on `src/ane_core.rs`); run `cargo fmt` before checking. See `SOURCE_OF_TRUTH.md` §14.
+- Verification: `cargo fmt --check && cargo clippy --release --tests && cargo test --release` is the intended gate, but as of 2026-12-03 `cargo fmt --check` fails on `src/ane_core.rs` and `cargo build` fails on six phantom `[[bin]]` entries and the `/Users/savag3/coyote` path dependency. Current inventory is 215 `#[test]`/`#[tokio::test]` attributes and 8 files in `tests/*.rs`. See `SOURCE_OF_TRUTH.md` §11 and §14.
 - `cargo build --release` may emit a future-incompatibility warning from `block v0.1.6` (a transitive dep of `metal 0.29`). It cannot be fixed without migrating `metal` to `objc2-metal`.
 - The Swift menu-bar build (`build_bad_apple_menu_bar.sh`) requires a full Xcode SDK with linkable `CoreAudioTypes` and `SwiftUICore` clients. On the stripped CLT `MacOSX26.5.sdk`, linking may fail with `ld: warning: Could not find or use auto-linked framework 'CoreAudioTypes'`. If this happens, install the matching Xcode and `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.
 - Natural-language tool invocation (e.g. "run shell ls /tmp") is driven by the explicit `<tool_call>` XML instructions and few-shot examples in `prompt.txt`. The model emits the block, the CLI prompts for approval, and the user replies `approve <id>` to execute.
@@ -1194,7 +1194,7 @@ cargo clippy --release
 
 ## Production readiness
 
-- No hardcoded `/Users/savag3` or dev paths remain in source. LaunchAgent plists use `__REPO_ROOT__` and `__HOME__` placeholders that installers substitute at install time.
+- **Not true today:** 17 hardcoded `/Users/savag3` paths remain in source, including `Cargo.toml:166` (`coyote = { path = "/Users/savag3/coyote" }`). LaunchAgent plists do use `__REPO_ROOT__`/`__HOME__` placeholders, but the source tree is not path-clean. See `SOURCE_OF_TRUTH.md` §14.
 - `package_full_release.sh` excludes dev artifacts (`.cargo`, `.DS_Store`, `state.*`, `state-backup*`, `sapient_agi_soul*`, `test_*.wasm`, `test_cage`, `wild_workspace`, `strategy_db`, `data`, `voices`, `curriculum`, `com.badapple.substrate*` legacy plists, and `install_daemon.sh`).
 ## v0.1.7 — Event-driven Curious with runtime self-repair
 
@@ -1414,13 +1414,13 @@ manifest, which are all pinned to a specific snapshot.
 
 To prevent this, the Swift MLX daemon pins to a revision when loading the model:
 
-- `DEFAULT_MODEL_REVISION` (constant in the Swift MLX daemon) is the
-  hardcoded fallback. It currently defaults to `"main"`; **replace it with an
-  actual commit hash** for production pinning.
+- There is **no** `DEFAULT_MODEL_REVISION` constant in the current source
+  (`grep -rn DEFAULT_MODEL_REVISION src` returns nothing). The literal default
+  is `"main"` in `BadAppleInference.swift:32` and `:125`.
 - `BADAPPLE_MODEL_REVISION` (env var, exposed in
-  `src/platform/apple_bridge/com.badapple.mlx.plist`) overrides the constant at
-  runtime. An empty/unset value falls back to `DEFAULT_MODEL_REVISION`. Set it to
-  a branch, tag, or 40-char commit hash to pin a specific snapshot.
+  `src/platform/apple_bridge/com.badapple.mlx.plist:41-42`) overrides the
+  literal default at runtime. An empty/unset value falls back to `"main"`. Set
+  it to a branch, tag, or 40-char commit hash to pin a specific snapshot.
 
 After every load, `_verify_model_integrity()` computes a SHA-256 of the loaded
 model's `config.json` and logs it. The hash is persisted to

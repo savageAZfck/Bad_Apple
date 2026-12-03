@@ -1,55 +1,101 @@
 # Bad Apple Audit Ledger Format
 
-The primary audit ledger (`/var/lib/bad_apple/ledger.jsonl`) is the runtime's own attestation of everything it did. It is hash-chained, HMAC-authenticated, secret-redacted, and re-verified independently by `badapple-sovereign` (which writes a second, sealed chain using the public `sovereign_ledger` crate — see its SPEC.md for the sovereign-chain format).
+This document describes the ledger that the runtime actually writes. It is
+derived from `src/platform/apple_desktop/BadAppleSecurity.swift`, which is the
+authoritative implementation. If this document and the code disagree, the
+code wins.
+
+The primary audit ledger lives at `/var/lib/bad_apple/ledger.jsonl`
+(`BadAppleSecurity.swift:31`). It is append-only, hash-chained,
+HMAC-authenticated (when a SLICKS key exists), and secret-redacted before
+write. `badapple-sovereign` re-verifies it into a second, independently sealed
+chain (`ledger.sovereign.jsonl`).
 
 ## Record structure
 
-One JSON object per line. Fields:
+One JSON object per line. The fields are exactly:
 
-| field | type | meaning |
-|---|---|---|
-| `seq` | uint | monotonically increasing sequence, starting at 1 |
-| `ts_ms` | int | Unix milliseconds |
-| `kind` | string | event kind: `query`, `response`, `tool_call`, `tool_result`, `approval`, `cache_hit`, `error`, `control` |
-| `actor` | string | `user`, `model`, `system`, `ify` |
-| `payload` | object | event-specific data (redacted before write) |
-| `prev_hash` | hex | SHA-256 of the previous record's canonical preimage |
-| `hash` | hex | SHA-256 of this record's canonical preimage |
-| `mac` | hex | HMAC-SHA256 over the record, keyed by the local ledger key |
+| Field | Type | Meaning | Source |
+|---|---|---|---|
+| `ts` | string | ISO-8601 timestamp, e.g. `2026-12-03T12:00:00Z` | `BadAppleSecurity.swift:103` |
+| `type` | string | event type, e.g. `query`, `response`, `tool_call`, `control` | `:108` |
+| `data` | object | event payload, redacted before hashing | `:94-102` |
+| `prev_hash` | string | previous record's `hash`; `""` for the first record | `:110` |
+| `hash` | string | HMAC-SHA256 (key present) or SHA-256 (no key) over the canonical body | `:118-124` |
+
+There is **no** `seq`, `kind`, `actor`, `payload`, or `mac` field in the
+current format. Older readers sometimes look for those names; the verifier
+does not.
+
+`data` additionally carries:
+
+- `persona` — the persona active when the event was written (`:96-97`)
+- `policy_hash` — SHA-256 of `policy.yaml` at write time, or `"builtin"`
+- provenance fields merged by `extraContextProvider` (`:67-71`, `:98-100`)
+
+These live inside `data`, so the four-field hash body stays byte-compatible
+with the historical Python format.
 
 ## Chain construction
 
 ```
-preimage = version || seq || ts_ms || kind || actor || canonical(payload) || prev_hash
-hash     = SHA-256(preimage)
-mac      = HMAC-SHA256(ledger_key, preimage)
+body     = canonical_json({ ts, type, data, prev_hash })
+hash     = HMAC-SHA256(slicks_key, body)   # if the key exists
+         = SHA-256(body)                   # otherwise
+line     = canonical_json({ ts, type, data, prev_hash, hash })
+genesis  = SHA-256("bad-apple-genesis-v1")
 ```
 
-- `seq` must be `prev.seq + 1`; first record has `seq = 1` and `prev_hash = ""`
-- `canonical(payload)` is deterministic JSON serialization (sorted keys, no whitespace)
-- Any gap in `seq`, mismatch in `prev_hash`, or MAC failure fails verification — the verifier does not skip or reorder
+Source: `BadAppleSecurity.swift:34`, `:105-135`, `:187-189`.
+
+Rules:
+
+- The first record has `prev_hash = ""` and is linked to the genesis hash.
+- `prev_hash` must equal the previous record's `hash` (`:176-180`).
+- Canonical JSON is sorted-key, UTF-8, no extra whitespace
+  (`:204-213`). This matches Python's
+  `json.dumps(data, sort_keys=True, ensure_ascii=True, default=str)`.
+- A gap, edit, reorder, insert, or MAC failure fails verification. The
+  verifier does not skip or reorder (`:140-182`).
 
 ## Redaction (before write)
 
-Secrets are removed from `payload` before hashing — so the chain never contains the secret it redacts:
+`redact(sanitize(data))` runs before the body is serialized
+(`BadAppleSecurity.swift:94`). The replacement markers are:
 
-- private key blocks, `sk-`-style API keys, `AKIA`-style access keys
-- emails, phone numbers, SSNs
-- long high-entropy tokens
+`[REDACTED_KEY]`, `[REDACTED_HASH]`, `[REDACTED_EMAIL]`, `[REDACTED_SSN]`,
+`[REDACTED_PHONE]`, `[REDACTED_BEARER]`, `[REDACTED_TOKEN]`
+(`:38-44`).
 
-Redaction is a one-way transform: the ledger records *that* a secret was present (`[REDACTED]`), never the secret. `badapple cert` includes a check that scans the ledger for known secret patterns and fails if any survive.
+Redaction is one-way: the ledger records that a secret was present, never the
+secret itself. `badapple cert` includes `ledger_redacts_secrets`
+(`coyote/cert.cy:153`), which scans for survivable secret patterns.
 
 ## Verification
 
 ```bash
-badapple --doctor                # walks the chain, checks hashes/MACs/sequence
-badapple-sovereign               # re-verifies every entry into the sovereign copy
+badapple --doctor          # walks the chain, checks hashes and linkage
+badapple cert              # includes ledger_chain + ledger_redacts_secrets
+badapple-sovereign         # re-verifies every entry into the sovereign copy
+badapple export-proof      # bundles the sovereign chain + checkpoint
 ```
 
-The verifier recomputes each preimage from the record's fields and compares `hash` and `mac`; it does not trust the stored values. A record that parses but recomputes differently fails.
+The verifier recomputes each body from the stored fields and compares the
+result with the stored `hash`; it never trusts the stored value
+(`BadAppleSecurity.swift:153-175`).
 
-## What the chain proves — and doesn't
+Note: the Rust `src/cert.rs` implementation and the Coyote `coyote/cert.cy`
+implementation both contain a ledger check, but only the Coyote path runs under
+the default `coyote-sys` feature (`src/bin/badapple.rs:2043-2049`).
 
-**Proves:** the recorded history is internally consistent and was written under the ledger key; any modification, deletion, reorder, or insertion after the fact breaks the chain detectably.
+## What the chain proves — and does not
 
-**Does not prove:** that the recorded events are *true* (the writer could record a lie — the chain attests consistency, not honesty); that all copies survive (same-machine deletion destroys them — off-box checkpoints are the mitigating layer); or that two viewers saw the same history (equivocation — witnessing is the acknowledged frontier, tracked in THREAT_MODEL.md).
+**Proves:** the recorded history is internally consistent and was written
+under the ledger key. Any modification, deletion, reorder, or insertion after
+the fact breaks the chain detectably.
+
+**Does not prove:** that the recorded events are true (the writer can record a
+lie — the chain attests consistency, not honesty); that all copies survive
+(same-machine deletion destroys them; off-box checkpoints are the mitigating
+layer); or that two viewers saw the same history (equivocation — witnessing is
+the acknowledged frontier in `THREAT_MODEL.md`).

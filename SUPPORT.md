@@ -13,12 +13,16 @@ This returns runtime mode, health checks, active models, memory usage, and P2P s
 ## Check the daemon log
 
 ```bash
-tail -n 50 /var/log/bad_apple_mlx_server.log
+tail -n 50 /var/lib/bad_apple/mlx_server.log
 ```
+
+The shipped plist writes both stdout and stderr there
+(`src/platform/apple_bridge/com.badapple.mlx.plist:89-91`). The older
+`/var/log/bad_apple_mlx_server.log` path is not what the shipped plist uses.
 
 Look for:
 
-- `[daemon] model loaded` — the 7B brain is ready.
+- `[daemon] model loaded` — the shipped Qwen3-8B brain is ready.
 - `safe_mode` — the supervisor shut something down due to repeated failures.
 - `Socket path ... does not exist` — the gatekeeper or MLX daemon is not running.
 
@@ -55,10 +59,17 @@ src/platform/apple_desktop/install_menu_bar_agent.sh
 Check that `/api/status` returns JSON:
 
 ```bash
-curl -s http://127.0.0.1:8787/api/status
+TOK=$(cat /var/lib/bad_apple/dashboard.token)
+curl -s -H "Authorization: Bearer $TOK" http://127.0.0.1:8787/api/status
 ```
 
-If that fails, the dashboard server is not running; restart the platform daemons above.
+The token is minted on first run at `/var/lib/bad_apple/dashboard.token`
+(mode 0600); `BADAPPLE_DASHBOARD_TOKEN` overrides it
+(`src/bin/badapple-dashboard.rs:129-171`). Every `/api/*` route requires it,
+so a bare `curl` returns 401.
+
+If that fails, the dashboard server is not running; restart the platform
+daemons above.
 
 ### Voice input does not work
 
@@ -80,15 +91,19 @@ If that fails, the dashboard server is not running; restart the platform daemons
 The release `install.sh` runs `first_run_preflight.sh` before anything else. If
 it fails, fix the listed item:
 
-- **macOS version**: macOS 26.0 or later is required.
+- **macOS version**: macOS 26.0 or later is required
+  (`first_run_preflight.sh:20`).
 - **Apple Silicon**: Bad Apple runs on arm64 only.
-- **RAM**: 8 GB is the practical minimum, 16 GB is comfortable. The 7B model
-  uses about 4 GB at peak; the rest is for macOS. On 8 GB the installer sets a
+- **RAM**: the installer's minimum is 6 GB, recommended 8 GB, comfortable
+  16 GB (`first_run_preflight.sh:21-23`). The shipped Qwen3-8B brain uses
+  roughly 5 GB at peak; the rest is for macOS. On 8 GB the installer sets a
   smaller KV cache automatically.
-- **Disk**: Keep at least 40 GB free for the OS, model, and swap.
-- **Xcode / CLT**: Run `xcode-select --install`.
-- **Model cache**: First launch downloads the 7B model if it is not cached.
+- **Disk**: keep at least 40 GB free for the OS, model, and swap.
+- **Xcode / CLT**: run `xcode-select --install`.
+- **Model cache**: first launch downloads the model if it is not cached.
   Set `BADAPPLE_ALLOW_DOWNLOADS=1` or seed the cache from another machine.
+  `BADAPPLE_AIRGAP=1` disables the download and requires a pre-seeded
+  `~/.cache/huggingface`.
 
 ## Built-in diagnostic tools
 
@@ -116,7 +131,7 @@ If you hit a bug that the steps above do not fix:
 1. Note the output of `target/release/badapple --doctor`.
 2. Run `target/release/badapple cert` and include the JSON summary.
 3. Run `target/release/badapple --crash-report` and attach the generated report.
-4. Capture the last 100 lines of `/var/log/bad_apple_mlx_server.log`.
+4. Capture the last 100 lines of `/var/lib/bad_apple/mlx_server.log`.
 5. Include your macOS version, Mac model, and whether you are running the signed or unsigned build.
 
 Bad Apple is under active development. Logs rule everything around here.
