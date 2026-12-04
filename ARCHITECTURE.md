@@ -76,8 +76,8 @@ Paths and binaries are verified against the install scripts and `Cargo.toml`.
 
 `badapple-identity` and `badapple-identity-agent` are **Swift** binaries built
 by `src/platform/apple_bridge/build_apple_bridge.sh:83-105`, not Rust
-binaries. The Rust `[[bin]]` entry for `badapple-identity` is stale and is one
-of the six phantom entries that break `cargo build`.
+binaries. The stale Rust `[[bin]]` entry for `badapple-identity` was removed
+on 2026-12-03; the Swift build still produces the binary.
 
 ## Rust source modules
 
@@ -188,6 +188,7 @@ files in `tests/*.rs`. The Swift menu-bar build is verified with:
 BADAPPLE_NO_SIGN=1 src/platform/apple_desktop/build_bad_apple_menu_bar.sh
 ```
 
-These commands describe the intended gates. As of 2026-12-03, `cargo build`
-and `cargo fmt --check` fail for the reasons in
-[SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) §14.
+These commands describe the gates. As of 2026-12-03, `cargo fmt --check` passes
+and `cargo build --release` completes after removing the six stale `[[bin]]`
+entries and replacing the absolute `coyote` path dependency with a pinned git
+dependency. See [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) §14.

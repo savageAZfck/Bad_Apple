@@ -395,20 +395,20 @@ impl AneCore {
         if let Some(handle) = NonNull::new(unsafe { (symbols.create)(model_path.as_ptr()) }) {
             return Ok(Self {
                 backend: AneBackend::Bridge(BridgeAneDecoder {
-                _library: symbols.library,
-                handle,
-                destroy: symbols.destroy,
-                predict: symbols.predict,
-                reset: symbols.reset,
-                prewarm: symbols.prewarm,
-                ane_ratio: symbols.ane_ratio,
-                compute_units: symbols.compute_units,
-                selection_latency: symbols.selection_latency,
-                forward_hidden: symbols.forward_hidden,
-                forward_hidden_multi: symbols.forward_hidden_multi,
-                rewind: symbols.rewind,
-                position: symbols.position,
-            }),
+                    _library: symbols.library,
+                    handle,
+                    destroy: symbols.destroy,
+                    predict: symbols.predict,
+                    reset: symbols.reset,
+                    prewarm: symbols.prewarm,
+                    ane_ratio: symbols.ane_ratio,
+                    compute_units: symbols.compute_units,
+                    selection_latency: symbols.selection_latency,
+                    forward_hidden: symbols.forward_hidden,
+                    forward_hidden_multi: symbols.forward_hidden_multi,
+                    rewind: symbols.rewind,
+                    position: symbols.position,
+                }),
                 tokenizer,
                 max_context_tokens,
                 chat_template,
@@ -420,9 +420,7 @@ impl AneCore {
         }
 
         if coreml_only {
-            return Err(AneCoreError::Bridge(
-                "model load returned null".to_string(),
-            ));
+            return Err(AneCoreError::Bridge("model load returned null".to_string()));
         }
         // CoreML rejected the artifact — fall back to the aned path.
         Self::load_milinfer(
@@ -448,11 +446,8 @@ impl AneCore {
         config: &AneCoreConfig,
     ) -> Result<Self, AneCoreError> {
         let t0 = Instant::now();
-        let dec = mil_infer::ane_decode::Decoder::open_dir(
-            dir,
-            mil_infer::e5rt::DeviceMask::Ane,
-        )
-        .map_err(|e| {
+        let dec = mil_infer::ane_decode::Decoder::open_dir(dir, mil_infer::e5rt::DeviceMask::Ane)
+            .map_err(|e| {
             AneCoreError::Bridge(format!("mil_infer decode open {}: {e}", dir.display()))
         })?;
         Ok(Self {
@@ -590,10 +585,10 @@ impl AneCore {
                 let rows = hidden_f16.len() / row_bytes;
                 let mut last_tok = None;
                 for r in 0..rows {
-                    match d
-                        .dec
-                        .push_hidden(&hidden_f16[r * row_bytes..(r + 1) * row_bytes], r + 1 == rows)
-                    {
+                    match d.dec.push_hidden(
+                        &hidden_f16[r * row_bytes..(r + 1) * row_bytes],
+                        r + 1 == rows,
+                    ) {
                         Ok(Some(tok)) => last_tok = Some(tok as i32),
                         Ok(None) => {}
                         Err(_) => return None,

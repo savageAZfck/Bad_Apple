@@ -34,12 +34,12 @@ default" are describing the fallback, not the installed configuration.
 
 ## One-command build (from source)
 
-> **Known blockers:** plain `cargo build --release` fails because six `[[bin]]`
-> targets point at files that are not in the tree, and the `coyote` dependency
-> is an absolute path whose crate is now named `coyote-lang` while the
-> dependency key is still `coyote`. A targeted `--bin` build also resolves
-> `coyote` and fails. See [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) §14 for the
-> exact errors.
+> **Build status (2026-12-03):** the six stale `[[bin]]` entries that pointed
+> at missing files and the absolute `/Users/savag3/coyote` path dependency were
+> removed. `coyote` is now a pinned git dependency (`coyote-lang`), and
+> `cargo build --release` completes from a clean checkout (verified: 31 Rust
+> binaries). The Swift helpers are still built separately by the app script
+> below.
 
 The intended sequence is:
 

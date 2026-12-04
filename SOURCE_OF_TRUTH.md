@@ -58,15 +58,17 @@ Cargo also builds every `src/bin/*.rs` without a `[[bin]]` block:
 `badapple-reflex`, `badapple-sibyl`, `badapple-tabula`,
 `badapple-treaty`, `badapple-will`, `badapple-witness`.
 
-### 2.3 Declared but missing source — these break `cargo build` (6)
+### 2.3 Stale entries removed (2026-12-03)
 
-`badapple-evolve`, `badapple-jury`, `badapple-embodiment`,
-`badapple-identity`, `badapple-regen`, `badapple-referee`.
+`badapple-evolve`, `badapple-jury`, `badapple-embodiment`, `badapple-identity`,
+`badapple-regen`, and `badapple-referee` were declared as `[[bin]]` targets with
+no source files, which made `cargo build --release` fail at target resolution.
+They were removed from `Cargo.toml` as part of the clean-build fix.
 
 `badapple-identity` is a **Swift** binary, not a Rust one: it is compiled by
 `src/platform/apple_bridge/build_apple_bridge.sh:83` and signed at
-`:90`. The Rust `[[bin]]` entry for it is stale. Every other phantom entry
-has no implementation anywhere in the tree.
+`:90`. The Rust `[[bin]]` entry was stale and is now gone. Every other removed
+entry had no implementation anywhere in the tree.
 
 ### 2.4 Swift binaries built by the app build (5)
 
@@ -230,6 +232,27 @@ The app bundle itself declares `LSMinimumSystemVersion 26.0`
 (`build_bad_apple_menu_bar.sh:379-380`). The package manifest's macOS 15 floor
 only describes the Swift package; it is not the install floor.
 
+### 7.1 Two build variants
+
+Bad Apple ships as two separate builds selected at compile/package time, not
+two copies of one program.
+
+| | Native | `.cy` |
+|---|---|---|
+| Cargo feature | `native-organs` (`Cargo.toml:18`) | default `coyote-sys` (`Cargo.toml:16-17`) |
+| Module switch | `src/native_organs.rs` (`lib.rs:28-31`) | `src/coyote_organs.rs` (`lib.rs:26-27`) |
+| Organs | Rust/Swift ANE path | `coyote/*.cy` loaded by the gatekeeper |
+| CPU fallback | pure-Rust MLP, identical math (`native_organs.rs:674-676`) | ANE probe, then CPU VM (`coyote_organs.rs:149-175`) |
+| Target hardware | M1–M3 (installer floor M1) | M4 or newer |
+| Target OS | macOS 26 | macOS 27 |
+| Cask | `bad-apple-native` 0.9.9 | `bad-apple` 1.0.0 |
+| Packager | `package_minimal_release.sh` with `BADAPPLE_NATIVE=1` (`:107-108`) | `package_minimal_release.sh` default / `package_full_release.sh` |
+
+Both builds fall back to CPU when the ANE is unavailable, so a mismatch
+degrades rather than hard-fails. The native build is the M1–M3/macOS 26 floor;
+the `.cy` build is tuned to the macOS 27 ANE and targets M4+. The installed
+fleet is validated across all Apple Silicon generations.
+
 ## 8. Dashboard
 
 | Fact | Value | Source |
@@ -295,7 +318,7 @@ key.
 |---|---|---|
 | `cargo fmt --check` | formatting | `.github/workflows/ci.yml` |
 | `cargo clippy --release --tests` | lints | `ci.yml` |
-| `cargo build --release` | **fails today** on 6 phantom bins and the `coyote` path dependency | `Cargo.toml:101-123`, `:166` |
+| `cargo build --release` | builds the 31 Rust binaries; Swift helpers are separate | `Cargo.toml` |
 | `cargo test --release` | unit + `tests/*.rs` | `ci.yml` |
 | `BADAPPLE_NO_SIGN=1 src/platform/apple_desktop/build_bad_apple_menu_bar.sh` | Swift app + helpers | `AGENTS.md` |
 
@@ -310,14 +333,14 @@ quoting 103 unit tests and 15 integration tests are stale.
 | `badapple cert` = 16 checks | 21 in `cert.cy` |
 | Ledger has `seq`/`ts_ms`/`kind`/`actor`/`payload`/`mac` | Only `ts`/`type`/`data`/`prev_hash`/`hash` |
 | Dashboard has no authentication | Bearer token + CSRF + Host guard |
-| `cargo build --release` produces `badapple-identity` | Swift build produces it; the Rust bin is phantom |
+| `cargo build --release` produces `badapple-identity` | Swift build produces it; the stale Rust bin was removed |
 | Strategy library is Sled-backed | redb-backed (`strategy_library.rs:4-11`) |
 | Default install is a 7B model | Shipped plist is Qwen3-8B; 7B is the code fallback |
 | Minimum RAM is 8 GB | Installer minimum is 6 GB, recommended 8 GB |
 | Policy engine has 80+ rules | `policy.yaml` defines 79 tools |
 | Dashboard is off by default | Installed by default, loopback + auth |
 | `verify.mjs` exists | It does not exist in the tree |
-| No hardcoded `/Users/savag3` paths remain | 17 remain in source, including `Cargo.toml:166` |
+| No hardcoded `/Users/savag3` paths remain | 16 remain in source after the `Cargo.toml` path dependency was fixed; `Cargo.lock` is clean |
 
 ## 13. Commands that are documented but do not exist
 
@@ -326,30 +349,96 @@ quoting 103 unit tests and 15 integration tests are stale.
 - `badapple audit`, `badapple agent`, `badapple adapter`, `badapple directory`,
   `badapple processes` — not dispatch arms (`badapple.rs:131-430`).
 
-## 14. Build blockers (as of this reading)
+## 14. Build status (as of 2026-12-03)
 
-1. `cargo build --release` fails at target resolution: six `[[bin]]` entries
-   point at source files that are not in the repository (`Cargo.toml:101-123`,
-   verified by the script at the top of this file). A targeted build
-   (`cargo build --bin badapple`) does not select those targets, so this
-   blocker alone only affects all-target builds.
-2. The `coyote` dependency is an absolute dev path
-   (`coyote = { path = "/Users/savag3/coyote", optional = true }`,
-   `Cargo.toml:166`), and the crate at that path is named `coyote-lang`, while
-   the dependency key is `coyote` with no `package =` rename. On this machine
-   the path exists (`/Users/savag3` is a symlink to the user's home) and Cargo
-   still fails with `no matching package named 'coyote' found`; on any other
-   machine the path is absent entirely. Cargo resolves optional dependencies
-   even under `--no-default-features`, so this blocks every build until the
-   dependency is renamed (`package = "coyote-lang"`) or removed.
-3. `cargo fmt --check` drift in `src/ane_core.rs` fails CI.
-4. The fuzz workspace resolves `bad_apple` with default features and then
-   cannot find `coyote` (`fuzz/Cargo.toml`).
-5. `.cargo/config.toml` sets `target-cpu=native` and `-Wl,-export_dynamic`,
-   so a "release" binary is machine-specific and not reproducible.
+The two defects that made a clean checkout fail were fixed in `Cargo.toml`:
 
-What actually works today: fixing (2) makes targeted
-`cargo build --release --no-default-features --bin badapple` run; fixing (1)
-as well is required for plain `cargo build --release` to succeed. Both are
-manifest defects, not documentation defects. Fixing them is tracked separately
-from this doc pass.
+1. Six `[[bin]]` entries pointed at source files that did not exist
+   (`badapple-evolve`, `badapple-jury`, `badapple-embodiment`,
+   `badapple-identity`, `badapple-regen`, `badapple-referee`). They were
+   removed. `badapple-identity` is still produced by the Swift bridge build.
+2. `coyote` depended on the absolute path `/Users/savag3/coyote` and expected a
+   package named `coyote`, while the crate is named `coyote-lang`. It is now a
+   pinned git dependency:
+   `coyote = { git = "https://github.com/savageAZfck/coyote", rev = "3dd50b6d64e16421567d7c6f324f3e1872a4f56b", package = "coyote-lang", optional = true }`.
+
+Verified locally:
+
+```bash
+cargo fmt --check          # passes
+cargo build --release      # Finished release profile in 3m 38s, 31 Rust bins
+```
+
+Remaining portability caveats (not build failures):
+
+- `.cargo/config.toml` still sets `target-cpu=native` and
+  `-Wl,-export_dynamic`, so a release binary is tuned to the build machine and
+  is not byte-reproducible.
+- The fuzz workspace (`fuzz/Cargo.toml`) still needs its own clean-build pass;
+  it resolves `bad_apple` with default features.
+- Some runtime fallback paths still contain `/Users/savag3/...`; they are
+  fallbacks, but they should eventually move to `$HOME`/env-based resolution.
+
+## 15. First-party ecosystem scale (measured 2026-12-04)
+
+| Component | Lines | Units | Breakdown |
+|---|---:|---:|---|
+| Bad Apple (`src`, `tests`, `coyote`, `web`, config) | 126,884 | 273 files | Rust 54,944; Swift 50,459; `.cy` 13,201; shell 5,094; JS 1,557; config 1,545; C 84 |
+| `mil_spec` workspace | 74,647 | 10 crates | see §16 |
+| `coyote` | ~38,000 | — | language + runtime |
+| `coyote-apple` | ~65,000 | — | Apple platform port |
+| `offline` | ~13,000 | — | offline verifier/tooling |
+| organ crates | ~8,100 | 9 crates | `mictlan`, `wolakota`, `nagual`, `akicita`, `bicameral`, `camazotz`, `axon-reflex`, `tokala`, `haruspex-macho` |
+| `haruspex` | ~2,000 | — | public Mach-O crate |
+| **Total first-party** | **~325,000** | | excludes generated `cy4b` `.cy` artifacts |
+
+`cy4b` contains ~453k lines of generated `.cy` model artifacts (`own4b.cy`,
+`qwen4b.cy`, duplicates) alongside multi-GB shards; it is data, not hand-written
+source, and is excluded.
+
+## 16. ANE toolchain (`mil_spec`, 10 crates, 74,647 lines)
+
+| Crate | Lines | Role |
+|---|---:|---|
+| `mil_infer` | 33,255 | Sovereign ANE compiler, decompiler, and runtime: native HWX Mach-O emitter, MIL DAG scheduler, on-chip ANE backprop/SGD, zero-copy IOSurface/Espresso |
+| `mil_convert` | 20,250 | safetensors/GGUF → MIL: every ggml quant type, Q8_0/Q4_0 transcode, LoRA bake-in, quant planner, package surgery — no Python or coremltools |
+| `mil_onnx` | 8,249 | ONNX → MIL with a hand-rolled proto2 reader; classical ML → `.mlpackage` |
+| `mil_verify` | 6,478 | Deterministic protobuf diff and a conformance battery with planted controls |
+| `milc` | 3,234 | CLI: convert, onnx, lint, inspect, diff, HWX compile/decompile/run, verify, surgery, attest |
+| `mil_passes` | 913 | Deterministic optimization passes |
+| `mil_machines` | 766 | State machines compiled to stateful MIL (Aho-Corasick, EWMA scorers) |
+| `mil_lint` | 683 | Static ANE/GPU/CPU placement prediction before compile |
+| `mil_compile` | 516 | `.mlpackage` → `.mlmodelc`; in-process CoreML compile |
+| `mil_ane_bridge` | 303 | C ABI replacement backed by the direct e5rt path, no CoreML |
+
+This is the deepest part of the ecosystem: a native ANE toolchain with its own
+HWX emitter/decompiler, MIL scheduler, quantized conversion, and on-chip
+training. It is a dependency of the shipped build (`mil_infer`, `mil_spec` in
+`Cargo.toml:141-142`).
+
+## 17. Reverse-engineering organ (`badapple-dissect`)
+
+`src/bin/badapple-dissect.rs:1` calls itself **"the reverse-engineering
+organ."** It is a thin wrapper over the public `haruspex` crate
+(`:3-5`) and is read-only by construction — it parses Mach-O, never executes
+the target.
+
+Commands (`src/bin/badapple-dissect.rs:11-24`):
+
+| Command | What it does |
+|---|---|
+| `inspect <binary>` | slices, load commands, dylibs, imports, entitlements |
+| `strings <binary> [--min N] [--grep <pat>]` | string extraction |
+| `audit <binary> [--save]` | evidence-backed report |
+| `diff <old> <new>` | update/binary diff |
+| `funcs <binary>` | function table + exports |
+| `disasm <binary> <hexaddr>` | disassemble the function at an address |
+| `hunt <binary> <substr>` | string → xref → disassembly context |
+| `cache list/audit/extract/hunt` | index, carve, and inspect images in the dyld shared cache |
+| `status` | state and report root |
+
+Reports are stored under `/var/lib/bad_apple/dissect/reports/`
+(`BADAPPLE_DISSECT_DIR` overrides; `:7-9`). The dyld cache default is
+`/System/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e` (`:31-32`),
+with standalone Mach-O support alongside it. This capability ships in the
+product; it is not a dev-only tool.

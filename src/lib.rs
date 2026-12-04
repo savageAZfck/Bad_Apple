@@ -453,10 +453,7 @@ pub unsafe extern "C" fn bad_apple_ane_native_load(path: *const c_char) -> i32 {
 
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
-pub unsafe extern "C" fn bad_apple_ane_native_predict_next(
-    tokens: *const i32,
-    len: usize,
-) -> i32 {
+pub unsafe extern "C" fn bad_apple_ane_native_predict_next(tokens: *const i32, len: usize) -> i32 {
     if tokens.is_null() || len == 0 {
         return -1;
     }

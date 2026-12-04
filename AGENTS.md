@@ -1065,8 +1065,8 @@ In `src/platform/apple_desktop/BadAppleEngineDaemon.swift` (the native `badapple
 - `BAD_APPLE.md` is the live technical doc; keep it in sync with the architecture and the latest benchmark numbers.
 - `BAD_APPLE_BUYERS.md` is the buyer-facing doc; commit it when the numbers change.
 - The 4B voice bundle has been removed in favor of the unified main brain; do not reintroduce it.
-- `cargo fmt --check` is **not** clean today (it fails on `src/ane_core.rs`); run `cargo fmt` before checking. See `SOURCE_OF_TRUTH.md` §14.
-- Verification: `cargo fmt --check && cargo clippy --release --tests && cargo test --release` is the intended gate, but as of 2026-12-03 `cargo fmt --check` fails on `src/ane_core.rs` and `cargo build` fails on six phantom `[[bin]]` entries and the `/Users/savag3/coyote` path dependency. Current inventory is 215 `#[test]`/`#[tokio::test]` attributes and 8 files in `tests/*.rs`. See `SOURCE_OF_TRUTH.md` §11 and §14.
+- `cargo fmt --check` is clean as of 2026-12-03 (`cargo fmt --all` was run); keep it that way.
+- Verification: `cargo fmt --check && cargo clippy --release --tests && cargo test --release` is the intended gate. The six phantom `[[bin]]` entries and the `/Users/savag3/coyote` path dependency were fixed on 2026-12-03, so `cargo build --release` now resolves from a clean checkout. Current inventory is 215 `#[test]`/`#[tokio::test]` attributes and 8 files in `tests/*.rs`. See `SOURCE_OF_TRUTH.md` §11 and §14.
 - `cargo build --release` may emit a future-incompatibility warning from `block v0.1.6` (a transitive dep of `metal 0.29`). It cannot be fixed without migrating `metal` to `objc2-metal`.
 - The Swift menu-bar build (`build_bad_apple_menu_bar.sh`) requires a full Xcode SDK with linkable `CoreAudioTypes` and `SwiftUICore` clients. On the stripped CLT `MacOSX26.5.sdk`, linking may fail with `ld: warning: Could not find or use auto-linked framework 'CoreAudioTypes'`. If this happens, install the matching Xcode and `sudo xcode-select -s /Applications/Xcode.app/Contents/Developer`.
 - Natural-language tool invocation (e.g. "run shell ls /tmp") is driven by the explicit `<tool_call>` XML instructions and few-shot examples in `prompt.txt`. The model emits the block, the CLI prompts for approval, and the user replies `approve <id>` to execute.
@@ -1194,7 +1194,7 @@ cargo clippy --release
 
 ## Production readiness
 
-- **Not true today:** 17 hardcoded `/Users/savag3` paths remain in source, including `Cargo.toml:166` (`coyote = { path = "/Users/savag3/coyote" }`). LaunchAgent plists do use `__REPO_ROOT__`/`__HOME__` placeholders, but the source tree is not path-clean. See `SOURCE_OF_TRUTH.md` §14.
+- **Improved, not clean:** the `Cargo.toml` path dependency is gone, but other hardcoded `/Users/savag3` paths remain in source. LaunchAgent plists do use `__REPO_ROOT__`/`__HOME__` placeholders, but the source tree is not fully path-clean. See `SOURCE_OF_TRUTH.md` §14.
 - `package_full_release.sh` excludes dev artifacts (`.cargo`, `.DS_Store`, `state.*`, `state-backup*`, `sapient_agi_soul*`, `test_*.wasm`, `test_cage`, `wild_workspace`, `strategy_db`, `data`, `voices`, `curriculum`, `com.badapple.substrate*` legacy plists, and `install_daemon.sh`).
 ## v0.1.7 — Event-driven Curious with runtime self-repair
 

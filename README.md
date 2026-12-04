@@ -166,14 +166,12 @@ trip Gatekeeper; the bundled `strip_quarantine.sh` handles this locally.
 
 ### From source (unsigned, no Apple Developer ID needed)
 
-> **Known build blockers (verified 2026-12-03):** plain `cargo build --release`
-> fails because six `[[bin]]` targets point at files that are not in the tree,
-> and the `coyote` dependency is an absolute path whose crate is now named
-> `coyote-lang` while the dependency key is still `coyote`. A targeted
-> `--bin` build also resolves `coyote` and fails. See
-> [SOURCE_OF_TRUTH.md](SOURCE_OF_TRUTH.md) §14 for the exact errors. The
-> commands below describe the intended path once those manifest defects are
-> fixed.
+> **Build status (2026-12-03):** the six stale `[[bin]]` entries that pointed
+> at missing files and the absolute `/Users/savag3/coyote` path dependency
+> were removed. `coyote` is now a pinned git dependency (`coyote-lang`), and
+> `cargo build --release` completes from a clean checkout (verified: 31 Rust
+> binaries, 3m 38s). The Swift helpers are still built separately by the app
+> script below.
 
 ```bash
 cargo build --release
