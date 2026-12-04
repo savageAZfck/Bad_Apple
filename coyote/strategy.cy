@@ -13,6 +13,7 @@ cap fs, proc
 import "sys.cy";
 import "strlib.cy";
 import "blueprint.cy";
+import "judgement.cy";
 
 // ── strategy records ───────────────────────────────────────────────────
 host det fn strategy_new(key: str, problem: str, language: str, code: str) -> Json {
@@ -200,7 +201,7 @@ host det fn jaccard(a: [str], b: [str]) -> f64 {
 
 // best_match(problem) — hybrid score: containment ⇒ 1.0 else Jaccard,
 // discounted by 0.8 + 0.2·reliability; threshold 0.7.
-host fn best_match(db: str, problem: str) -> Json cap fs {
+host fn best_match(db: str, problem: str) -> Json cap fs, sentinel {
     let pl = str_lower(problem);
     let pw = split_ws(pl);
     var best = Json::Null;
@@ -237,6 +238,17 @@ host fn best_match(db: str, problem: str) -> Json cap fs {
         _ => { }
     }
     return best;
+    // Statistical similarity is not judgement — the substrate confirms the
+    // matched strategy actually applies to this problem. A veto falls back
+    // to no-match: automation that does not run is the safe direction.
+    match best {
+        Json::Obj(_) => {
+            if judge_action("strategy_apply", problem, "matched: " + json_emit(best), lens_pragmatist()) == "deny" {
+                return Json::Null;
+            }
+        }
+        _ => { }
+    }
 }
 
 // ── dialectical engine ─────────────────────────────────────────────────

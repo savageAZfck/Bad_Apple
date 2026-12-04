@@ -9,6 +9,7 @@
 
 import "sys.cy";
 import "strlib.cy";
+import "judgement.cy";
 
 cap fs, crypto, proc
 
@@ -107,7 +108,18 @@ host fn load_doc(id: str) -> Json cap fs {
 }
 
 // last-write-wins: (timestamp, version) — mirrors merge()
-host fn merge_doc(doc: Json) -> bool cap fs {
+host fn merge_doc(doc: Json) -> bool cap fs, sentinel {
+    // Mesh sync accepts state other nodes wrote — the substrate judges
+    // every incoming document before it merges. Veto rejects the merge;
+    // the local copy is never the worse for caution.
+    match doc {
+        Json::Obj(dj) => {
+            if judge_action("mesh_merge", jstr(dj, "kind") + " from " + jstr(dj, "origin"), "inbound sync document", lens_skeptic()) == "deny" {
+                return false;
+            }
+        }
+        _ => { }
+    }
     match doc {
         Json::Obj(d) => {
             let id = jstr(d, "kind") + "@" + jstr(d, "origin");
@@ -283,7 +295,7 @@ host det fn jstr_d(packet: Json) -> str {
 // ── incoming — merge a pushed doc / answer a pull / ignore acks ────────
 // → Json packet to reply (Push for a known doc, Ack for a merged push)
 // or Json::Null when nothing to send.
-host fn handle_incoming(engram: Json) -> Json cap fs {
+host fn handle_incoming(engram: Json) -> Json cap fs, sentinel {
     match engram {
         Json::Obj(e) => {
             if !has(e, "payload") { return Json::Null; }

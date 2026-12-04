@@ -33,9 +33,9 @@
         <key>BADAPPLE_ANE_BRAIN</key>
         <string>1</string>
         <key>BADAPPLE_SENTINEL</key>
-        <string>0</string>
+        <string>1</string>
         <key>BADAPPLE_COUNCIL</key>
-        <string>0</string>
+        <string>1</string>
         <key>BADAPPLE_ANE_DRAFT</key>
         <string>0</string>
         <key>BADAPPLE_MODEL_REVISION</key>

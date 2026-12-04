@@ -576,7 +576,7 @@ host fn check_policy_covers_tools() -> Json cap fs {
 
 // ── mesh-brain checks — against mesh_brain.cy ──────────────────────────
 
-host fn check_mesh_plan() -> Json cap fs {
+host fn check_mesh_plan() -> Json cap fs, sentinel {
     let dir = sys_exe_dir() + "/cert_mbplan_" + rand_hex(4);
     fs_mkdir(dir);
     write_file(dir + "/config.json",
@@ -934,7 +934,7 @@ host fn check_mesh_dead_peer() -> Json cap net {
 
 // ── the suite ──────────────────────────────────────────────────────────
 
-host fn run() -> [Json] cap fs, net, crypto, proc {
+host fn run() -> [Json] cap fs, net, crypto, proc, sentinel {
     var results: [Json] = [];
     push(results, check_no_external_network_sockets());
     push(results, check_unix_sockets_present());

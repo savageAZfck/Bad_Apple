@@ -14,6 +14,7 @@ cap fs
 
 import "sys.cy";
 import "strlib.cy";
+import "judgement.cy";
 
 // ── constants ──────────────────────────────────────────────────────────
 host det fn grounded_index_path() -> str { return "/var/lib/bad_apple/grounded_index"; }
@@ -282,9 +283,14 @@ host fn strs_contains(list: [str], v: str) -> bool {
 }
 
 // register a dir for persistent re-indexing → true when newly added
-host fn register_watch(dir: str) -> bool cap fs {
+host fn register_watch(dir: str) -> bool cap fs, sentinel {
     var canon = fs_realpath(dir);
     if canon == "" { canon = dir; }
+    // Indexing a directory means reading everything in it forever — the
+    // substrate judges whether this directory should be watched at all.
+    if judge_action("watch_directory", canon, "filesystem indexing registration", lens_careful()) == "deny" {
+        return false;
+    }
     var existing = watched_dirs();
     if strs_contains(existing, canon) { return false; }
     fs_mkdir(dir_of(watch_paths_file()));

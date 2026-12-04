@@ -171,6 +171,12 @@ fn build_resident(src: &Path, root: &Path) -> Result<ResidentOrganism> {
                 .map_err(|e| anyhow::anyhow!("coyote load {}: {e}", src.display()))?,
         }
     };
+    // The resident organism is a full citizen of the extern surface:
+    // sentinel_generate (the seated judgement substrate), the codecs,
+    // the crypto helpers. Without this the amalgam's sentinel-capped
+    // functions bind to nothing and neural judgement silently vanishes.
+    crate::coyote_sys::bind_all(&mut vm)
+        .map_err(|e| anyhow::anyhow!("organ extern bind: {e}"))?;
     for cand in default_weights_candidates(root) {
         if cand.is_file() && load_weights_into_vm(&mut vm, &cand).is_ok() {
             break;
@@ -362,6 +368,12 @@ pub fn firewall_scan(text: &str) -> Result<String> {
 // ------------------------------------------------------------- council
 
 pub fn council(topic: &str, votes: &[String]) -> Result<String> {
+    // An empty slate means the seats generate their own votes through the
+    // resident judgement substrate — the council thinks instead of only
+    // tallying. Externally supplied votes keep the pure-quorum path.
+    if votes.is_empty() {
+        return call("council_neural", vec![vs(topic)], false);
+    }
     let vs_vec: Vec<Val> = votes.iter().map(vs).collect();
     call(
         "council",

@@ -10,6 +10,7 @@ cap fs, crypto
 
 import "sys.cy";
 import "strlib.cy";
+import "judgement.cy";
 
 host det fn vault_file() -> str { return "vault.enc"; }
 
@@ -100,7 +101,14 @@ host fn vault_set(path: str, key: str, value: str) -> bool cap fs, crypto {
 }
 
 // vault_get(path, key) → value or ""
-host fn vault_get(path: str, key: str) -> str cap fs, crypto {
+host fn vault_get(path: str, key: str) -> str cap fs, crypto, sentinel {
+    // Possession of the master key is mechanism; whether this secret
+    // should leave the vault is judgement. The substrate reads the key
+    // name itself — exfiltration-shaped retrieval patterns read as DENY.
+    if judge_action("vault_retrieve", key, "secret retrieval from encrypted vault", lens_skeptic()) == "deny" {
+        witness("vault:neural-refuse", key);
+        return "";
+    }
     let khex = master_key_hex();
     if khex == "" { return ""; }
     let payload = vault_load(path, khex);

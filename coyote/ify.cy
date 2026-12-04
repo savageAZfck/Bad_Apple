@@ -15,9 +15,10 @@
 // IfyState travels as a Json::Obj — same field names as the serde
 // struct so state.json stays cross-compatible with the Rust file.
 
-cap fs, net, crypto, proc
+cap fs, net, crypto, proc, sentinel
 
 import "sys.cy";
+import "judgement.cy";
 import "strlib.cy";
 import "ledger.cy";
 import "slicks.cy";
@@ -711,7 +712,7 @@ host det fn with_causal_explanation(f: Json) -> Json {
 
 // dispatch(state, f) — always log; surface/brake per phase.
 // → proposal path or ""
-host fn dispatch(st: Json, f: Json) -> str cap fs, net, proc {
+host fn dispatch(st: Json, f: Json) -> str cap fs, net, proc, sentinel {
     let fe = with_causal_explanation(f);
     log_finding(fe);
     let phase = current_phase(st);
@@ -721,6 +722,22 @@ host fn dispatch(st: Json, f: Json) -> str cap fs, net, proc {
         _ => { }
     }
     if !surfaces(phase, sev) { return ""; }
+    // The anomaly detector is statistical; judgement is the substrate's.
+    // A finding the baseline rates benign can still read as hostile to the
+    // brain — escalation only, the brain never suppresses a finding.
+    if sev != "critical" {
+        var fname = "";
+        var fdetail = "";
+        match fe {
+            Json::Obj(m) => { fname = jstr(m, "rule"); fdetail = jstr(m, "detail"); }
+            _ => { }
+        }
+        let adj = judge_action("anomaly_finding", fname + " — " + fdetail, "detector severity: " + sev, lens_skeptic());
+        if adj == "deny" {
+            sev = "critical";
+            witness("ify:neural-escalate", fname);
+        }
+    }
     var braked = false;
     if sev == "critical" && may_brake(phase) {
         var rule = "";
@@ -742,7 +759,7 @@ host fn dispatch(st: Json, f: Json) -> str cap fs, net, proc {
 // ── entry points ───────────────────────────────────────────────────────
 // ify_once() — one full pass: tail the ledger, verify, detect, dispatch.
 // → Json {new_events, findings_dispatched, chain_broken, truncated, phase}
-host fn ify_once() -> Json cap fs, net, crypto, proc {
+host fn ify_once() -> Json cap fs, net, crypto, proc, sentinel {
     var st = load_state();
     let secrets = load_slicks_secrets();
     let rep = tail_ledger(st, secrets);

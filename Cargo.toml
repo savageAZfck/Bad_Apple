@@ -98,29 +98,11 @@ name = "badapple-aneconvert"
 path = "src/bin/badapple-aneconvert.rs"
 required-features = ["coyote-sys"]
 
-[[bin]]
-name = "badapple-evolve"
-path = "src/bin/badapple-evolve.rs"
 
-[[bin]]
-name = "badapple-jury"
-path = "src/bin/badapple-jury.rs"
 
-[[bin]]
-name = "badapple-embodiment"
-path = "src/bin/badapple-embodiment.rs"
 
-[[bin]]
-name = "badapple-identity"
-path = "src/bin/badapple-identity.rs"
 
-[[bin]]
-name = "badapple-regen"
-path = "src/bin/badapple-regen.rs"
 
-[[bin]]
-name = "badapple-referee"
-path = "src/bin/badapple-referee.rs"
 
 [dependencies]
 tokio = { version = "1.35", features = ["full"] }
@@ -163,7 +145,7 @@ memmap2 = "0.9.11"
 half = "2"
 mil_spec = "0.4.2"
 mil_infer = "0.6.0"
-coyote = { path = "/Users/savag3/coyote", optional = true }
+coyote = { path = "/Users/savag3/coyote", package = "coyote-lang", optional = true }
 mil_machines = "0.2.0"
 mil_compile = "0.2.0"
 bytemuck = { version = "1.25.2", features = ["derive"] }

@@ -9,6 +9,7 @@
 
 import "sys.cy";
 import "strlib.cy";
+import "judgement.cy";
 
 cap fs, net, crypto
 
@@ -89,7 +90,7 @@ host det fn layer_re(key: str) -> Json {
     });
 }
 
-host fn plan(model_dir: str, hosts: [str], mem_gb: [f64]) -> Json cap fs {
+host fn plan(model_dir: str, hosts: [str], mem_gb: [f64]) -> Json cap fs, sentinel {
     let cfgj = json_parse(read_file(model_dir + "/config.json"));
     match cfgj {
         Json::Obj(cfg) => {
@@ -103,6 +104,13 @@ host fn plan(model_dir: str, hosts: [str], mem_gb: [f64]) -> Json cap fs {
             let world = len(hosts);
             if world == 0 {
                 return Json::Obj({ "error": Json::Str("need at least one host") });
+            }
+            // Shard placement exports model weights and inference capability
+            // to every host in the mesh — the substrate judges each one.
+            for hi in 0..len(hosts) {
+                if judge_action("mesh_shard_host", hosts[hi], "receives model shard placement", lens_skeptic()) == "deny" {
+                    return Json::Obj({ "error": Json::Str("substrate veto on host " + hosts[hi]) });
+                }
             }
             if total < world {
                 return Json::Obj({ "error": Json::Str("model has " + str(total) + " layers — fewer than " + str(world) + " nodes") });

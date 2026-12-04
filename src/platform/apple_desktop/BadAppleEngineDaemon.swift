@@ -1376,6 +1376,37 @@ func runDaemonMain() {
         return
     }
 
+    // Seat the native ANE lane before any ANE actor initializes:
+    // 1. the mil_spec bridge dylib — the native aned implementation of the
+    //    `bad_apple_ane_*` ABI. Loaded first with RTLD_GLOBAL so every actor
+    //    (brain, sentinel, council) binds the native symbols.
+    // 2. libbad_apple.dylib — the Rust organism runtime, exporting the
+    //    `bad_apple_ane_native_*` singleton lane.
+    // Both ship beside the binary / are selected by BADAPPLE_ANE_BRIDGE;
+    // absence of either is logged, never fatal.
+    let exeDir = URL(fileURLWithPath: CommandLine.arguments[0]).deletingLastPathComponent()
+    var candidates: [String] = []
+    if let envBridge = ProcessInfo.processInfo.environment["BADAPPLE_ANE_BRIDGE"], !envBridge.isEmpty {
+        candidates.append(envBridge)
+    }
+    candidates.append(exeDir.appendingPathComponent("libBadAppleANEBridge.dylib").path)
+    var bridgeLoaded = false
+    for path in candidates where !bridgeLoaded {
+        if FileManager.default.fileExists(atPath: path), dlopen(path, RTLD_NOW | RTLD_GLOBAL) != nil {
+            log("native ANE bridge loaded: \(path)")
+            bridgeLoaded = true
+        }
+    }
+    if !bridgeLoaded {
+        log("native ANE bridge not found — actors will not seat")
+    }
+    let rustDylib = exeDir.appendingPathComponent("libbad_apple.dylib").path
+    if dlopen(rustDylib, RTLD_NOW | RTLD_GLOBAL) != nil {
+        log("native organism runtime loaded: \(rustDylib)")
+    } else {
+        log("native organism runtime absent: \(String(cString: dlerror()))")
+    }
+
     // Mesh-brain shard mode: this process is one pipeline rank — it loads a
     // shard dir produced by `badapple mesh-brain shard` and serves
     // hidden-state forwards on its rank address. The normal engine never

@@ -229,6 +229,20 @@ pub fn generate_raw(prompt: &str, system: &str, max_tokens: usize, max_ctx: usiz
         Ok(g) => g,
         Err(_) => return (2, "sentinel lock poisoned".into()),
     };
+    // Lazy seat: organ-hosting processes that never ran daemon startup
+    // (the CLI exercise surface, tests) still reach the substrate when
+    // the env config exists. First call pays the stream-compile cost;
+    // absence of config degrades to unavailable exactly as before.
+    if guard.is_none() && config_from_env().is_some() {
+        if let Ok(config) = config_from_env().ok_or(AneCoreError::Unconfigured) {
+            if let Ok(engine) = AneCore::load(&config) {
+                *guard = Some(engine);
+                if let Some(e) = guard.as_mut() {
+                    e.prewarm();
+                }
+            }
+        }
+    }
     match guard.as_mut() {
         Some(engine) => match engine.generate(prompt, Some(system), max_tokens, max_ctx) {
             Ok(text) => (1, text),
