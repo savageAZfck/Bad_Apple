@@ -1239,6 +1239,19 @@ fn main() -> Result<()> {
     let cage = AutomationCage::from_env().context("cannot initialize automation cage")?;
     eprintln!("[gatekeeper] automation cage roots: {:?}", cage.roots());
 
+    // Seat the sentinel: the resident ANE engine every organ's
+    // `sentinel_generate` extern flows through. Absence is not fatal —
+    // callers degrade to council/policy exactly as before. Seating compiles
+    // the shard stream (minutes on first load) so it happens off-thread —
+    // the socket binds immediately and verdicts arrive once resident.
+    std::thread::spawn(|| {
+        eprintln!("[gatekeeper] seating sentinel on ANE substrate");
+        match bad_apple::sentinel::initialize_from_env() {
+            Ok(()) => eprintln!("[gatekeeper] sentinel resident"),
+            Err(e) => eprintln!("[gatekeeper] sentinel unseated: {e}"),
+        }
+    });
+
     let replay_cache = Arc::new(ReplayCache::new(REPLAY_CACHE_MAX));
     let active_connections = Arc::new(std::sync::atomic::AtomicUsize::new(0));
 

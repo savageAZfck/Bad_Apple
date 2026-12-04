@@ -532,9 +532,9 @@ host det fn mil_rms_norm_spec(d: i64, eps: f64, s: i64, pfx: str) -> Json {
     var mshape: [i64] = [1, 1, 1, s]
     // f32 const math — identical rounding to the Rust emitter.
     var k = f32_sqrt(f64(d))
-    var inv = f32_round(1.0 / f32_round(8.0 * k))
+    var invk = f32_round(1.0 / f32_round(8.0 * k))
     var e = f32_round(eps / f32_round(64.0 * f32_round(k * k)))
-    spec = konst_f16(spec, pfx + "_bigik", inv)
+    spec = konst_f16(spec, pfx + "_bigik", invk)
     spec = mul2(spec, "x", pfx + "_bigik", shape4, pfx + "_bigxs")
     spec = mul2(spec, pfx + "_bigxs", pfx + "_bigxs", shape4, pfx + "_bigsq")
     spec = konst_i32(spec, pfx + "_bigax", [1])

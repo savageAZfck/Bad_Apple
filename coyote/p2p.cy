@@ -14,6 +14,7 @@ import "sys.cy";
 import "strlib.cy";
 import "ledger.cy";
 import "slicks.cy";
+import "judgement.cy";
 
 cap net, crypto, fs
 
@@ -78,9 +79,14 @@ host fn recv_frame(h: i64, key: str) -> Json cap net, crypto {
 // or {"status":"error","message":...}. Both outcomes attest on the local
 // chain — the serving peer's ledger mirrors it.
 
-host fn infer(peer: str, prompt: str, max_tokens: i64, from_peer: str) -> Json cap net, crypto, fs {
+host fn infer(peer: str, prompt: str, max_tokens: i64, from_peer: str) -> Json cap net, crypto, fs, sentinel {
     if len(prompt) == 0 || len(prompt) > max_delegated_prompt() {
         return Json::Obj({ "status": Json::Str("error"), "message": Json::Str("prompt empty or too large") });
+    }
+    // Delegation moves operator data onto a peer — the substrate judges
+    // every outbound prompt. Veto can only refuse, never carry.
+    if judge_action("p2p_delegate", prompt, "outbound to peer " + peer, lens_skeptic()) == "deny" {
+        return Json::Obj({ "status": Json::Str("error"), "message": Json::Str("substrate veto") });
     }
     let key = p2p_key();
     if key == "" {
@@ -187,7 +193,7 @@ host fn send_error(h: i64, key: str, msg: str) -> bool cap net, crypto {
 
 // handles one InferRequest frame on an accepted conn. Returns "" ok or
 // an error string — either way a frame went back to the peer.
-host fn handle_infer(h: i64, key: str, req: Json, peer: str) -> str cap fs, net, crypto, proc {
+host fn handle_infer(h: i64, key: str, req: Json, peer: str) -> str cap fs, net, crypto, proc, sentinel {
     if !infer_serving_enabled() {
         send_error(h, key, "this peer does not serve delegated inference (set BADAPPLE_P2P_INFER=1 to enable)");
         return "delegated inference refused — serving disabled on this peer";
@@ -204,6 +210,14 @@ host fn handle_infer(h: i64, key: str, req: Json, peer: str) -> str cap fs, net,
             if has(r, "max_tokens") { match r["max_tokens"] { Json::Num(n) => { max_tok = i64(n); } _ => { } } }
         }
         _ => { }
+    }
+    // Serving inference is capability exposure — the substrate judges
+    // every inbound delegated prompt before a single token is generated.
+    // Veto refuses the serve; the serving-enabled flag is necessary, not sufficient.
+    if prompt != "" && judge_action("p2p_serve", prompt, "inbound delegation from " + from_peer + " via " + peer, lens_skeptic()) == "deny" {
+        send_error(h, key, "substrate veto");
+        witness("p2p:neural-refuse", from_peer);
+        return "delegated inference refused — substrate veto";
     }
     if prompt == "" || len(prompt) > max_delegated_prompt() {
         send_error(h, key, "prompt empty or exceeds 32768 bytes");
@@ -732,7 +746,7 @@ host fn push_model(peer: str, model_id: str, model_dir: str) -> Json cap net, cr
 }
 
 // one accepted connection — dispatch on the first frame.
-host fn serve_conn(h: i64, key: str, peer: str, model_dir: str) -> str cap fs, net, crypto, proc {
+host fn serve_conn(h: i64, key: str, peer: str, model_dir: str) -> str cap fs, net, crypto, proc, sentinel {
     let first = recv_frame(h, key);
     match first {
         Json::Obj(f) => {
@@ -758,7 +772,7 @@ host fn serve_conn(h: i64, key: str, peer: str, model_dir: str) -> str cap fs, n
 // time (the Rust spawned a task per conn; the .cy runtime stays serial —
 // delegated inference is rare and idempotent).
 // single-connection variant — tests and one-shot receives.
-host fn serve_once(port: i64, model_dir: str) -> str cap fs, net, crypto, proc {
+host fn serve_once(port: i64, model_dir: str) -> str cap fs, net, crypto, proc, sentinel {
     let key_hex = p2p_key();
     if key_hex == "" { return "no p2p secret"; }
     let l = net_tcp_listen("127.0.0.1:" + str(port));
@@ -771,7 +785,7 @@ host fn serve_once(port: i64, model_dir: str) -> str cap fs, net, crypto, proc {
     return r;
 }
 
-host fn serve(port: i64, model_dir: str) -> str cap fs, net, crypto, proc {
+host fn serve(port: i64, model_dir: str) -> str cap fs, net, crypto, proc, sentinel {
     let key_hex = p2p_key();
     if key_hex == "" { return "no p2p secret"; }
     let l = net_tcp_listen("0.0.0.0:" + str(port));

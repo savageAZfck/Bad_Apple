@@ -9,6 +9,7 @@ let package = Package(
     products: [
         .library(name: "BadAppleMLX", type: .dynamic, targets: ["BadAppleMLX"]),
         .executable(name: "BadAppleMLXSelfTest", targets: ["BadAppleMLXSelfTest"]),
+        .executable(name: "BadAppleTeacher", targets: ["BadAppleTeacher"]),
     ],
     dependencies: [
         .package(url: "https://github.com/ml-explore/mlx-swift-lm", from: "3.31.4"),
@@ -35,6 +36,15 @@ let package = Package(
         .executableTarget(
             name: "BadAppleMLXSelfTest",
             dependencies: ["BadAppleMLX"]
+        ),
+        .executableTarget(
+            name: "BadAppleTeacher",
+            dependencies: [
+                .product(name: "MLXLMCommon", package: "mlx-swift-lm"),
+                .product(name: "MLXLLM", package: "mlx-swift-lm"),
+                .product(name: "MLX", package: "mlx-swift"),
+                .product(name: "Tokenizers", package: "swift-transformers"),
+            ]
         ),
     ]
 )

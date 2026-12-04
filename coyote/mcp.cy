@@ -10,6 +10,7 @@ cap fs
 
 import "sys.cy";
 import "strlib.cy";
+import "judgement.cy";
 
 // ── admission policy ───────────────────────────────────────────────────
 
@@ -551,7 +552,7 @@ host det fn mcp_handle_request(line: str) -> Json {
 }
 
 // full tools/call — gate + agent round-trip.
-host fn mcp_tools_call(req: Json) -> Json cap cortex {
+host fn mcp_tools_call(req: Json) -> Json cap cortex, sentinel {
     let gated = mcp_call_gate(req);
     match gated {
         Json::Obj(g) => {
@@ -559,6 +560,12 @@ host fn mcp_tools_call(req: Json) -> Json cap cortex {
             let name = jstrv(g["name"]);
             let params = g["params"];
             let id = g["id"];
+            // MCP reaches outside the organism — the gate is policy, the
+            // substrate is judgement. Veto refuses the call; the gate's
+            // own denials are never softened.
+            if judge_action("mcp_tool", name + " " + json_emit(params), "gate passed, pre-execution", lens_skeptic()) == "deny" {
+                return mcp_err(id, -32603, "substrate veto");
+            }
             let res = mcp_agent_call(name, params);
             match res {
                 Json::Obj(o) => {

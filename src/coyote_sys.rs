@@ -245,6 +245,7 @@ const BENCHMARK_CY: &str = include_str!("../coyote/benchmark.cy");
 const CLI_CY: &str = include_str!("../coyote/cli.cy");
 const MIL_CY: &str = include_str!("../coyote/mil.cy");
 const LAYER_CY: &str = include_str!("../coyote/layer.cy");
+const INSPECT_CY: &str = include_str!("../coyote/inspect.cy");
 
 fn write_embedded_cy(dir: &std::path::Path, name: &str, text: &str) -> Result<(), String> {
     let path = dir.join(name);
@@ -1774,6 +1775,7 @@ fn cy_module_vm(entry: &str) -> anyhow::Result<Vm> {
         ("cli.cy", CLI_CY),
         ("mil.cy", MIL_CY),
         ("layer.cy", LAYER_CY),
+        ("inspect.cy", INSPECT_CY),
     ] {
         write_embedded_cy(&dir, name, text).map_err(anyhow::Error::msg)?;
     }
@@ -4905,5 +4907,184 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
             got, want,
             "coyote rms_norm spec must equal the Rust emitter"
         );
+    }
+
+    /// inspect.cy — the organism's sight wrappers over the coyote
+    /// inspection natives. Exercises the full path: native → JSON string
+    /// → sys.cy json_parse → Json enum → field helpers.
+    #[test]
+    fn inspect_cy_wraps_natives() {
+        let dir = std::env::temp_dir().join(format!("badapple_inspect_test_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // safetensors fixture — same shape as coyote's tests
+        let hdr = br#"{"w":{"dtype":"F32","shape":[2,3],"data_offsets":[0,24]}}"#;
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&(hdr.len() as u64).to_le_bytes());
+        bytes.extend_from_slice(hdr);
+        bytes.extend_from_slice(&[0u8; 24]);
+        let target = dir.join("w.safetensors");
+        std::fs::write(&target, &bytes).unwrap();
+        let tpath = target.to_string_lossy().into_owned();
+
+        let mut vm = cy_module_vm("inspect.cy").expect("inspect.cy loads");
+
+        let fmt = vm
+            .call_fn("inspect_format", vec![str_arg(&tpath)])
+            .expect("inspect_format");
+        let Val::S(f) = fmt else { panic!("expected str") };
+        assert_eq!(f.as_ref(), "safetensors");
+
+        let known = vm
+            .call_fn("inspect_known", vec![str_arg(&tpath)])
+            .expect("inspect_known");
+        assert!(matches!(known, Val::B(true)));
+
+        let is_st = vm
+            .call_fn("inspect_is", vec![str_arg(&tpath), str_arg("safetensors")])
+            .expect("inspect_is");
+        assert!(matches!(is_st, Val::B(true)));
+        let is_zip = vm
+            .call_fn("inspect_is", vec![str_arg(&tpath), str_arg("zip")])
+            .expect("inspect_is zip");
+        assert!(matches!(is_zip, Val::B(false)));
+
+        let sha = vm
+            .call_fn("inspect_sha256", vec![str_arg(&tpath)])
+            .expect("inspect_sha256");
+        let Val::S(h) = sha else { panic!("expected str") };
+        assert_eq!(h.len(), 64);
+        assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
+
+        // evidence doc parses to a Json object with the format field
+        let ev = vm
+            .call_fn("inspect_evidence", vec![str_arg(&tpath)])
+            .expect("inspect_evidence");
+        // Json::Obj round-trips through json_emit inside the VM only;
+        // here we assert the call itself produced a non-error value
+        assert!(!matches!(ev, Val::B(false)));
+
+        // member_names over a real zip container
+        let zip_path = dir.join("c.zip");
+        std::fs::write(&zip_path, zip_fixture(&[("a.txt", b"hi"), ("b.bin", &[1, 2, 3])])).unwrap();
+        let zpath = zip_path.to_string_lossy().into_owned();
+        let zev = vm
+            .call_fn("inspect_evidence", vec![str_arg(&zpath)])
+            .expect("zip evidence");
+        let names = vm
+            .call_fn("member_names", vec![zev])
+            .expect("member_names");
+        let Val::V(items) = names else { panic!("expected vec") };
+        let got: Vec<String> = items
+            .borrow()
+            .iter()
+            .map(|v| match v {
+                Val::S(s) => s.to_string(),
+                _ => panic!("non-str member"),
+            })
+            .collect();
+        assert!(got.contains(&"a.txt".to_string()), "members: {got:?}");
+        assert!(got.contains(&"b.bin".to_string()), "members: {got:?}");
+
+        // binaries_differ over two distinct artifacts
+        let other = dir.join("w2.safetensors");
+        let mut b2 = bytes.clone();
+        b2[0] ^= 0xff;
+        std::fs::write(&other, &b2).unwrap();
+        let opath = other.to_string_lossy().into_owned();
+        let differ = vm
+            .call_fn(
+                "binaries_differ",
+                vec![str_arg(&tpath), str_arg(&opath)],
+            )
+            .expect("binaries_differ");
+        assert!(matches!(differ, Val::B(true)));
+        let same = vm
+            .call_fn("binaries_differ", vec![str_arg(&tpath), str_arg(&tpath)])
+            .expect("binaries_differ same");
+        assert!(matches!(same, Val::B(false)));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// minimal stored-zip writer for member_names coverage
+    fn zip_fixture(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut centrals = Vec::new();
+        for (name, data) in members {
+            let local_off = out.len() as u32;
+            let n = name.as_bytes();
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&20u16.to_le_bytes()); // version
+            out.extend_from_slice(&0u16.to_le_bytes()); // flags
+            out.extend_from_slice(&0u16.to_le_bytes()); // method: stored
+            out.extend_from_slice(&0u16.to_le_bytes()); // time
+            out.extend_from_slice(&0u16.to_le_bytes()); // date
+            out.extend_from_slice(&0u32.to_le_bytes()); // crc (unchecked)
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            out.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            out.extend_from_slice(&0u16.to_le_bytes()); // extra len
+            out.extend_from_slice(n);
+            out.extend_from_slice(data);
+            let mut c = Vec::new();
+            c.extend_from_slice(b"PK\x01\x02");
+            c.extend_from_slice(&20u16.to_le_bytes()); // version made
+            c.extend_from_slice(&20u16.to_le_bytes()); // version need
+            c.extend_from_slice(&0u16.to_le_bytes());
+            c.extend_from_slice(&0u16.to_le_bytes());
+            c.extend_from_slice(&0u16.to_le_bytes());
+            c.extend_from_slice(&0u16.to_le_bytes());
+            c.extend_from_slice(&0u32.to_le_bytes());
+            c.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            c.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            c.extend_from_slice(&(n.len() as u16).to_le_bytes());
+            c.extend_from_slice(&0u16.to_le_bytes()); // extra
+            c.extend_from_slice(&0u16.to_le_bytes()); // comment
+            c.extend_from_slice(&0u16.to_le_bytes()); // disk
+            c.extend_from_slice(&0u16.to_le_bytes()); // int attr
+            c.extend_from_slice(&0u32.to_le_bytes()); // ext attr
+            c.extend_from_slice(&local_off.to_le_bytes());
+            c.extend_from_slice(n);
+            centrals.extend_from_slice(&c);
+        }
+        let cd_off = out.len() as u32;
+        out.extend_from_slice(&centrals);
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out.extend_from_slice(&(members.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(members.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(centrals.len() as u32).to_le_bytes());
+        out.extend_from_slice(&cd_off.to_le_bytes());
+        out.extend_from_slice(&0u16.to_le_bytes());
+        out
+    }
+
+    /// Deep-slice natives on a real Mach-O when the host has one.
+    #[test]
+    fn inspect_cy_deep_slice() {
+        let p = "/bin/ls";
+        if !std::path::Path::new(p).exists() {
+            return;
+        }
+        let mut vm = cy_module_vm("inspect.cy").expect("inspect.cy loads");
+        let fmt = vm
+            .call_fn("inspect_format", vec![str_arg(p)])
+            .expect("inspect_format /bin/ls");
+        let Val::S(f) = fmt else { panic!("expected str") };
+        assert_eq!(f.as_ref(), "mach-o");
+
+        let strs = vm
+            .call_fn("strings_in", vec![str_arg(p), Val::I(8)])
+            .expect("strings_in");
+        let Val::V(items) = strs else { panic!("expected vec") };
+        assert!(!items.borrow().is_empty());
+
+        // hunt: string → xref → disasm context on the same binary
+        let hits = vm
+            .call_fn("hunt_strings", vec![str_arg(p), str_arg("usage")])
+            .expect("hunt_strings");
+        let Val::V(hits) = hits else { panic!("expected vec") };
+        assert!(!hits.borrow().is_empty(), "hunt found no xrefs for 'usage'");
     }
 }

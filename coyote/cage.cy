@@ -8,8 +8,9 @@
 
 import "sys.cy";
 import "strlib.cy";
+import "judgement.cy";
 
-cap fs
+cap fs, sentinel
 
 host det fn forbidden_roots() -> [str] {
     return ["/", "/System", "/private", "/Library", "/root", "/etc",
@@ -511,7 +512,7 @@ host fn cage_from_env() -> Json cap fs {
 
 // ── execute — validate in-language, mutate across the extern boundary ──
 // → Json report {operation, paths, result, elapsed_ms} or {error}
-host fn cage_execute(action: Json, cage: Json) -> Json cap fs {
+host fn cage_execute(action: Json, cage: Json) -> Json cap fs, sentinel {
     var roots: [str] = [];
     var home = "";
     var log = "";
@@ -539,6 +540,13 @@ host fn cage_execute(action: Json, cage: Json) -> Json cap fs {
         }
         _ => { return Json::Obj({ "error": Json::Str("validate failed") }); }
     }
+    // Lexical validation is necessary, not sufficient — the substrate
+    // judges the validated action itself. The brain can only refuse what
+    // the cage approved; it can never approve what the cage refused.
+    let jv = judge_action("cage_execute", json_emit(action), "lexically validated, pre-execution", lens_skeptic());
+    if jv == "deny" {
+        return Json::Obj({ "error": Json::Str("substrate veto") });
+    }
     // the mutation: serialize action → Rust cage_exec re-validates +
     // performs the fd-safe op + appends the audit line.
     var csv = "";
@@ -551,7 +559,7 @@ host fn cage_execute(action: Json, cage: Json) -> Json cap fs {
 }
 
 // convenience: run a fenced text end-to-end — parse, env cage, execute all.
-host fn cage_run(input: str) -> Json cap fs {
+host fn cage_run(input: str) -> Json cap fs, sentinel {
     let cj = cage_from_env();
     match cj {
         Json::Obj(cage) => {

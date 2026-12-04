@@ -40,7 +40,7 @@ host det fn cli_unhandled() -> Json {
 // ── dispatch ───────────────────────────────────────────────────────────
 
 // args = argv after "badapple" (e.g. ["vault","list"]).
-host fn cli_dispatch(args: [str]) -> Json cap fs, crypto {
+host fn cli_dispatch(args: [str]) -> Json cap fs, crypto, sentinel {
     if len(args) == 0 { return cli_unhandled(); }
     let sub = args[0];
     if sub == "vault" { return cli_vault(drop_first(args)); }
@@ -56,7 +56,7 @@ host det fn drop_first(v: [str]) -> [str] {
 
 // ── vault ──────────────────────────────────────────────────────────────
 
-host fn cli_vault(args: [str]) -> Json cap fs, crypto {
+host fn cli_vault(args: [str]) -> Json cap fs, crypto, sentinel {
     if len(args) == 0 {
         return cli_fail("usage: badapple vault <get|set|remove|list|import> [args]");
     }
@@ -93,7 +93,7 @@ host fn cli_vault_list(path: str) -> Json cap fs, crypto {
     return cli_ok(json_emit(Json::Obj({ "keys": Json::Arr(arr) })) + "\n");
 }
 
-host fn cli_vault_get(path: str, k: str) -> Json cap fs, crypto {
+host fn cli_vault_get(path: str, k: str) -> Json cap fs, crypto, sentinel {
     let v = vault_get(path, k);
     if v == "" {
         return Json::Obj({
@@ -158,7 +158,7 @@ host det fn unquote(s: str) -> str {
 // learn / record / match / list run in-language. prune/repair/adopt carry
 // interactive confirmation or proposal-file mechanics → fall through to Rust.
 
-host fn cli_strategy(args: [str]) -> Json cap fs, crypto {
+host fn cli_strategy(args: [str]) -> Json cap fs, crypto, sentinel {
     var sub = "list";
     if len(args) > 0 { sub = args[0]; }
     if sub == "list" { return cli_strategy_list(); }
@@ -282,7 +282,7 @@ host fn cli_strategy_record(args: [str]) -> Json cap fs, crypto {
     }
 }
 
-host fn cli_strategy_match(args: [str]) -> Json cap fs, crypto {
+host fn cli_strategy_match(args: [str]) -> Json cap fs, crypto, sentinel {
     let pos = positional_args(args);
     if len(pos) == 0 { return cli_fail("usage: badapple strategy match <problem text>"); }
     var problem = "";

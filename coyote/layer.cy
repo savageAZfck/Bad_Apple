@@ -113,9 +113,9 @@ host det fn rmsb(spec: Json, x: str, w: str, d: i64, eps: f64,
     var spec = spec
     var mshape: [i64] = [shape4[0], 1, shape4[2], shape4[3]]
     var k = f32_sqrt(f64(d))
-    var inv = f32_round(1.0 / f32_round(8.0 * k))
+    var invk = f32_round(1.0 / f32_round(8.0 * k))
     var e = f32_round(eps / f32_round(f32_round(64.0 * k) * k))
-    spec = konst_f16(spec, pfx + "_bigik", inv)
+    spec = konst_f16(spec, pfx + "_bigik", invk)
     spec = mul2(spec, x, pfx + "_bigik", shape4, pfx + "_bigxs")
     spec = mul2(spec, pfx + "_bigxs", pfx + "_bigxs", shape4, pfx + "_bigsq")
     spec = konst_i32(spec, pfx + "_bigax", [1])
@@ -148,9 +148,9 @@ host det fn hrms(spec: Json, x: str, d: i64, eps: f64, shape4: [i64], pfx: str) 
     var spec = spec
     var mshape: [i64] = [shape4[0], 1, 1, shape4[3]]
     var k = f32_sqrt(f64(d))
-    var inv = f32_round(1.0 / f32_round(8.0 * k))
+    var invk = f32_round(1.0 / f32_round(8.0 * k))
     var e = f32_round(eps / f32_round(f32_round(64.0 * k) * k))
-    spec = konst_f16(spec, pfx + "_ik", inv)
+    spec = konst_f16(spec, pfx + "_ik", invk)
     spec = mul2(spec, x, pfx + "_ik", shape4, pfx + "_xs")
     spec = mul2(spec, pfx + "_xs", pfx + "_xs", shape4, pfx + "_sq")
     spec = konst_i32(spec, pfx + "_ax", [1])
