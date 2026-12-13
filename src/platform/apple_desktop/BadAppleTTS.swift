@@ -402,19 +402,30 @@ private final class TTSServer {
         let outputURL: URL
         let result: SynthesisResult
         let sentenceSilence = sentenceSilenceFor(cleanText)
-        let piperAttempt = synthesizeWithPiperIfAvailable(text: cleanText, voice: voiceName, lengthScale: lengthScale, sentenceSilence: sentenceSilence, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav"))
-        if let piperResult = piperAttempt, piperResult.error == nil {
-            outputURL = piperResult.url
-            result = piperResult
+        // Engine order: Kokoro (most human; Spanish voice for the warm
+        // Latina character) → Piper neural → AVFoundation fallback.
+        let kokoroAttempt = synthesizeWithKokoroIfAvailable(text: cleanText, voice: voiceName, lengthScale: lengthScale, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav"))
+        if let kokoroResult = kokoroAttempt, kokoroResult.error == nil {
+            outputURL = kokoroResult.url
+            result = kokoroResult
         } else {
-            if let piperError = piperAttempt?.error {
-                logError("Piper synthesis failed (\(piperError.localizedDescription)) — falling back to AVFoundation")
+            if let kokoroError = kokoroAttempt?.error {
+                logError("Kokoro synthesis failed (\(kokoroError.localizedDescription)) — falling back")
             }
-            guard let voice = resolveVoice(voiceName) else {
-                throw TTSError.voiceNotFound(voiceName)
+            let piperAttempt = synthesizeWithPiperIfAvailable(text: cleanText, voice: voiceName, lengthScale: lengthScale, sentenceSilence: sentenceSilence, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav"))
+            if let piperResult = piperAttempt, piperResult.error == nil {
+                outputURL = piperResult.url
+                result = piperResult
+            } else {
+                if let piperError = piperAttempt?.error {
+                    logError("Piper synthesis failed (\(piperError.localizedDescription)) — falling back to AVFoundation")
+                }
+                guard let voice = resolveVoice(voiceName) else {
+                    throw TTSError.voiceNotFound(voiceName)
+                }
+                outputURL = URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).caf")
+                result = synthesizeToFile(text: cleanText, voice: voice, rate: rate, volume: volume, outputURL: outputURL)
             }
-            outputURL = URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).caf")
-            result = synthesizeToFile(text: cleanText, voice: voice, rate: rate, volume: volume, outputURL: outputURL)
         }
 
         lastOutputURL = outputURL
@@ -810,6 +821,138 @@ private final class TTSServer {
             }
         }
         return nil
+    }
+
+    // MARK: - Kokoro (neural, warm) synthesis
+
+    /// Model directory: $BADAPPLE_KOKORO_MODEL or the user share dir the
+    /// build/installer provisions (kokoro-v1.0.fp16.onnx + voices-v1.0.bin).
+    private func kokoroModelDir() -> URL? {
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        let base = ProcessInfo.processInfo.environment["BADAPPLE_KOKORO_MODEL"].flatMap { $0.isEmpty ? nil : $0 }
+            ?? URL(fileURLWithPath: home).appendingPathComponent(".local/share/badapple/kokoro").path
+        let dir = URL(fileURLWithPath: base)
+        guard fileManager.fileExists(atPath: dir.appendingPathComponent("kokoro-v1.0.fp16.onnx").path),
+              fileManager.fileExists(atPath: dir.appendingPathComponent("voices-v1.0.bin").path) else { return nil }
+        return dir
+    }
+
+    private func venvPythonPath() -> URL? {
+        var candidates: [URL] = []
+        if let binary = piperBinaryPath() {
+            candidates.append(binary.deletingLastPathComponent().appendingPathComponent("python3"))
+        }
+        let home = ProcessInfo.processInfo.environment["HOME"] ?? NSHomeDirectory()
+        candidates.append(URL(fileURLWithPath: home).appendingPathComponent(".local/share/badapple/venv/bin/python3"))
+        candidates.append(URL(fileURLWithPath: "/usr/bin/python3"))
+        return candidates.first { fileManager.fileExists(atPath: $0.path) }
+    }
+
+    /// Kokoro voice plan: (voice, espeak lang) or nil when the request does
+    /// not target Kokoro. "Best"/"Default" prefer Kokoro when provisioned —
+    /// it is the most human engine we ship; explicit kokoro voice names
+    /// (ef_dora, af_heart, ...) and the "KokoroLatina" alias select it too.
+    private func kokoroVoicePlan(for requested: String) -> (voice: String, lang: String)? {
+        let name = requested.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = name.lowercased()
+        if lower == "kokorolatina" || lower == "latina" {
+            return ("ef_dora", "es")
+        }
+        if lower == "best" || lower == "default" || lower.isEmpty {
+            return ("ef_dora", "es")
+        }
+        // Kokoro voice ids look like "<langLetter>_<name>" (ef_dora, af_heart).
+        let langByLetter: [Character: String] = [
+            "a": "en-us", "b": "en-gb", "e": "es", "f": "fr", "h": "hi",
+            "i": "it", "j": "ja", "k": "ko", "p": "pt-br", "z": "cmn",
+        ]
+        let parts = name.split(separator: "_", omittingEmptySubsequences: false)
+        if parts.count == 2, parts[0].count == 1, let letter = parts[0].first, let lang = langByLetter[letter] {
+            return (name, lang)
+        }
+        return nil
+    }
+
+    private func synthesizeWithKokoroIfAvailable(text: String, voice: String, lengthScale: Double, outputURL: URL) -> SynthesisResult? {
+        guard let plan = kokoroVoicePlan(for: voice),
+              let modelDir = kokoroModelDir(),
+              let python = venvPythonPath() else { return nil }
+
+        let speed = min(1.5, max(0.7, 1.0 / max(lengthScale, 0.1)))
+        let inputURL = URL(fileURLWithPath: "/tmp/badapple_tts_input_\(UUID().uuidString).txt")
+        let scriptURL = URL(fileURLWithPath: "/tmp/badapple_kokoro_synth_\(UUID().uuidString).py")
+        do {
+            try text.write(toFile: inputURL.path, atomically: true, encoding: .utf8)
+            try kokoroSynthScript.write(toFile: scriptURL.path, atomically: true, encoding: .utf8)
+        } catch {
+            return SynthesisResult(url: outputURL, sampleRate: 0, durationMs: 0, error: error)
+        }
+        defer {
+            try? fileManager.removeItem(at: inputURL)
+            try? fileManager.removeItem(at: scriptURL)
+        }
+
+        let process = Process()
+        process.executableURL = python
+        process.arguments = [scriptURL.path, modelDir.path, inputURL.path, outputURL.path, plan.voice, "\(speed)", plan.lang]
+        let venvBin = python.deletingLastPathComponent()
+        var env = ProcessInfo.processInfo.environment
+        let pathEnv = env["PATH"] ?? "/usr/bin:/bin"
+        env["PATH"] = "\(venvBin.path):\(pathEnv)"
+        process.environment = env
+        process.currentDirectoryURL = modelDir
+
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = pipe
+        do {
+            try process.run()
+            process.waitUntilExit()
+        } catch {
+            return SynthesisResult(url: outputURL, sampleRate: 0, durationMs: 0, error: error)
+        }
+
+        if process.terminationStatus != 0 {
+            let stderr = String(data: pipe.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8) ?? ""
+            return SynthesisResult(url: outputURL, sampleRate: 0, durationMs: 0,
+                                   error: TTSError.synthesisFailed("kokoro exited \(process.terminationStatus): \(stderr)"))
+        }
+
+        var sampleRate: Double = 0
+        var totalFrames: AVAudioFramePosition = 0
+        if let file = try? AVAudioFile(forReading: outputURL) {
+            sampleRate = file.fileFormat.sampleRate
+            totalFrames = file.length
+        }
+        let durationMs = sampleRate > 0 ? Int(Double(totalFrames) / sampleRate * 1000.0) : 0
+        return SynthesisResult(url: outputURL, sampleRate: sampleRate, durationMs: durationMs, error: nil)
+    }
+
+    private var kokoroSynthScript: String {
+        """
+        import sys
+        import numpy as np
+        import soundfile as sf
+        from kokoro_onnx import Kokoro
+
+        model_dir, text_file, out_path = sys.argv[1], sys.argv[2], sys.argv[3]
+        voice = sys.argv[4]
+        speed = float(sys.argv[5])
+        lang = sys.argv[6]
+        kokoro = Kokoro(f"{model_dir}/kokoro-v1.0.fp16.onnx", f"{model_dir}/voices-v1.0.bin")
+        with open(text_file, encoding="utf-8") as fh:
+            text = fh.read()
+        result = kokoro.create(text, voice=voice, speed=speed, lang=lang)
+        if isinstance(result, list):
+            samples = np.concatenate([c[0] for c in result])
+            sr = result[0][1]
+        elif isinstance(result, tuple) and len(result) == 2 and not isinstance(result[0], np.ndarray):
+            samples = np.concatenate([c[0] for c in result[0]])
+            sr = result[1]
+        else:
+            samples, sr = result
+        sf.write(out_path, samples, sr)
+        """
     }
 
     private func synthesizeWithPiperIfAvailable(text: String, voice: String, lengthScale: Double, sentenceSilence: Double, outputURL: URL) -> SynthesisResult? {

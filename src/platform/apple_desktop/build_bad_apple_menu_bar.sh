@@ -91,10 +91,40 @@ fi
 # native-only apart from this one exception: Piper ships no macOS standalone
 # build, and the server discovers the binary at this venv path first.
 PIPER_VENV="${HOME}/.local/share/badapple/venv"
-if [[ ! -x "${PIPER_VENV}/bin/piper" ]]; then
-    echo "Provisioning Piper runtime (${PIPER_VENV})..."
-    python3 -m venv "${PIPER_VENV}"
-    "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1"
+if ! "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper" >/dev/null 2>&1; then
+    echo "Provisioning Piper/Kokoro runtime (${PIPER_VENV})..."
+    # Kokoro's onnxruntime needs Python >= 3.10; the system python3 may be
+    # older (Command Line Tools ships 3.9). Prefer a newer interpreter,
+    # falling back to a uv-managed 3.12.
+    PYBIN=""
+    for cand in python3.12 python3.11 python3.10; do
+        command -v "${cand}" >/dev/null 2>&1 && { PYBIN="${cand}"; break; }
+    done
+    rm -rf "${PIPER_VENV}"
+    if [[ -n "${PYBIN}" ]]; then
+        "${PYBIN}" -m venv "${PIPER_VENV}"
+        "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1" kokoro-onnx soundfile
+    else
+        curl -LsSf https://astral.sh/uv/install.sh | sh
+        export PATH="${HOME}/.local/bin:${PATH}"
+        uv python install 3.12
+        uv venv --python 3.12 "${PIPER_VENV}"
+        uv pip install --python "${PIPER_VENV}/bin/python3" "piper-tts==1.9.1" kokoro-onnx soundfile
+    fi
+fi
+# Kokoro model files (fp16 core + voices), sha256-pinned like the others.
+KOKORO_DIR="${HOME}/.local/share/badapple/kokoro"
+KOKORO_MODEL_SHA256="f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96"
+KOKORO_VOICES_SHA256="bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+mkdir -p "${KOKORO_DIR}"
+if [[ ! -f "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" || "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" | awk '{print $1}')" != "${KOKORO_MODEL_SHA256}" ]]; then
+    echo "Fetching Kokoro model..."
+    curl -fL --retry 3 -o "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.fp16.onnx"
+    curl -fL --retry 3 -o "${KOKORO_DIR}/voices-v1.0.bin" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin"
+    [[ "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" | awk '{print $1}')" == "${KOKORO_MODEL_SHA256}" && "$(shasum -a 256 "${KOKORO_DIR}/voices-v1.0.bin" | awk '{print $1}')" == "${KOKORO_VOICES_SHA256}" ]] || {
+        echo "Kokoro model integrity verification failed." >&2
+        exit 1
+    }
 fi
 
 # Fetch the default Piper voice (en_US-amy-medium) into a cache like the
@@ -255,6 +285,7 @@ fi
     ${MLX_SOURCES} \
     -lBadAppleBridge -ldl \
     -framework AppKit -framework AVFoundation -framework Speech -framework AudioToolbox -framework ServiceManagement -framework UserNotifications -framework IOKit -framework EventKit \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
     -Xlinker -sectcreate -Xlinker __TEXT -Xlinker __info_plist -Xlinker "${EMBED_PLIST}"
 
 # Copy the MLX runtime and its matching Metal shaders beside one another.
@@ -266,6 +297,7 @@ echo "Installed BadAppleMLX runtime and Metal shaders into app bundle Libraries.
 install -m 755 "${SCRATCH_DIR}/native/BadAppleMenuBar" "${MACOS_DIR}/BadApple"
 install -m 755 "${SCRATCH_DIR}/native/BadAppleMenuBar" "${BUILD_DIR}/BadAppleMenuBar"
 install -m 755 "${BUILD_DIR}/libBadAppleBridge.dylib" "${FRAMEWORKS_DIR}/libBadAppleBridge.dylib"
+install -m 755 "${BUILD_DIR}/libBadAppleBridge.dylib" "${CONTENTS_DIR}/Libraries/libBadAppleBridge.dylib"
 
 # Build the native badapple-engine daemon that replaces the Python MLX server.
 echo "Building badapple-engine daemon..."
