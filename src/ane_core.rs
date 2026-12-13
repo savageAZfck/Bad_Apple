@@ -249,7 +249,10 @@ impl CoyoteAneDecoder {
             .file_stem()
             .and_then(|s| s.to_str())
             .unwrap_or("coyote_ane");
-        let warm = PathBuf::from("/Users/savag3/coyote/out").join(stem);
+        let warm = std::env::var("HOME")
+            .map(|h| PathBuf::from(h).join("coyote/out"))
+            .unwrap_or_else(|_| PathBuf::from("/Users/savag3/coyote/out"))
+            .join(stem);
         let out_dir = if warm.is_dir() {
             warm
         } else {
@@ -306,7 +309,9 @@ fn resolve_coyote_model(model_path: &Path) -> Option<PathBuf> {
     }
     if let Ok(env_cy) = std::env::var("BADAPPLE_ANE_COYOTE") {
         if env_cy == "1" {
-            let def = PathBuf::from("/Users/savag3/coyote/examples/qwenorg.cy");
+            let def = std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join("coyote/examples/qwenorg.cy"))
+                .unwrap_or_else(|_| PathBuf::from("/Users/savag3/coyote/examples/qwenorg.cy"));
             if def.is_file() {
                 return Some(def);
             }

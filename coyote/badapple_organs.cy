@@ -23,18 +23,16 @@
 //   `n:<num>` (JSON number)   `s:<str>`   `j:<json>` (anything else)
 // matching axon's `v.as_f64()` for thresholds vs `to_string()` for globs.
 
-cap fs, patch, erase, sentinel
+cap fs, patch, erase, sentinel, net, crypto
 invariant reflexes_brake_never_steer
 invariant sealed_keys_unnameable
 
-// The resident judgement substrate — the same extern contract sys.cy
-// declares, bound here so the council can think through the seated
-// brain instead of only tallying externally-supplied votes.
-enum Json { Null, Bool(bool), Num(f64), Str(str), Arr([Json]), Obj({str: Json}), Bytes(str) }
-
-extern stoch fn time_ms() -> i64;
-extern stoch fn sentinel_generate(prompt: str, system: str, max_tokens: i64, max_ctx: i64) -> Json cap sentinel;
-extern det fn sentinel_tally(verdict: str, latency_us: i64) -> unit cap sentinel;
+// The resident judgement substrate — judgement.cy over the sys.cy extern
+// contract: mesh-seat first (the sovereign HWX lane, one shared mind),
+// seated sentinel as fallback, fail-safe throughout. Every organ that
+// judges thinks through judge_action_ex so the witness chain keeps the
+// substrate's stated grounds, not just its verdict word.
+import "judgement.cy";
 
 // ==================================================== ANE silicon programs
 //
@@ -67,13 +65,9 @@ fn organ_train(x: f16[64], t: f16[64]) -> f16[64] {
 }
 
 // ============================================================ helpers
-
-host det fn starts_with(s: str, prefix: str) -> bool {
-    if len(s) < len(prefix) {
-        return false;
-    }
-    return slice_str(s, 0, len(prefix)) == prefix;
-}
+//
+// starts_with / ends_with / trim come from strlib.cy (via meshseat) —
+// identical semantics, one definition shared by every organism.
 
 host det fn index_of(s: str, sub: str) -> i64 {
     let n = len(sub);
@@ -88,44 +82,6 @@ host det fn index_of(s: str, sub: str) -> i64 {
         i = i + 1;
     }
     return -1;
-}
-
-host det fn ends_with(s: str, suffix: str) -> bool {
-    let n = len(suffix);
-    if len(s) < n {
-        return false;
-    }
-    return slice_str(s, len(s) - n, len(s)) == suffix;
-}
-
-host det fn trim(s: str) -> str {
-    var lo = 0;
-    var hi = len(s);
-    var done = false;
-    while lo < hi {
-        if done {
-            break;
-        }
-        let c = slice_str(s, lo, lo + 1);
-        if c == " " || c == "\t" || c == "\r" {
-            lo = lo + 1;
-        } else {
-            done = true;
-        }
-    }
-    done = false;
-    while hi > lo {
-        if done {
-            break;
-        }
-        let c = slice_str(s, hi - 1, hi);
-        if c == " " || c == "\t" || c == "\r" {
-            hi = hi - 1;
-        } else {
-            done = true;
-        }
-    }
-    return slice_str(s, lo, hi);
 }
 
 // axon::glob_match — a single trailing `*` is a prefix glob.
@@ -612,7 +568,7 @@ host fn marshal_save(root: str, st: MarshalState) -> i64 cap fs {
 // akicita::Akicita::check — off denies, dedupe denies, suggest holds,
 // protected + blast caps hold (inside propose_patch), rate limit denies,
 // otherwise permit. Every outcome is journaled on the witness chain.
-host fn marshal_check(root: str, surface: str, old: str, new: str, intent: str, now_ms: i64) -> str cap fs, patch, sentinel {
+host fn marshal_check(root: str, surface: str, old: str, new: str, intent: str, now_ms: i64) -> str cap fs, patch, sentinel, net, crypto {
     var st = marshal_load(root);
     if st.level == "off" {
         witness("marshal:deny", surface + " (autonomy off)");
@@ -637,23 +593,13 @@ host fn marshal_check(root: str, surface: str, old: str, new: str, intent: str, 
     // substrate on every hold. The brain may only harden a hold into a
     // deny, never soften it into a permit: caution is the floor.
     if verdict == "hold" {
-        let prompt = "PROPOSED ACTION\nname: self_patch\nargs: surface=" + surface + " intent=" + intent + "\npolicy: hold — " + reason + "\n\nVERDICT";
-        let res = sentinel_generate(prompt, seat_lens("skeptic"), 24, 512);
-        match res {
-            Json::Obj(r) => {
-                if jstrf(r, "status") == "ok" {
-                    let lines = split(jstrf(r, "text"), "\n");
-                    if len(lines) > 0 {
-                        if lines[0] == "DENY" || lines[0] == "deny" {
-                            verdict = "deny";
-                            reason = "substrate veto";
-                            if len(lines) > 1 { reason = "substrate veto: " + lines[1]; }
-                            witness("marshal:neural-deny", surface);
-                        }
-                    }
-                }
-            }
-            _ => { }
+        let judged = judge_action_ex("self_patch", "surface=" + surface + " intent=" + intent, "hold — " + reason, seat_lens("skeptic"));
+        let parts = split(judged, "|");
+        if parts[0] == "deny" {
+            verdict = "deny";
+            reason = "substrate veto";
+            if len(parts) > 1 && parts[1] != "" { reason = "substrate veto: " + parts[1]; }
+            witness("marshal:neural-deny", surface);
         }
     }
     if verdict == "permit" {
@@ -796,9 +742,10 @@ host fn council(topic: str, votes: [str]) -> str {
 //
 // When votes arrive externally the council is pure quorum math. When the
 // caller passes an empty slate, the seats generate their own votes through
-// the resident substrate (sentinel_generate): same intent, four lenses,
-// dissent preserved. Fail semantics mirror sentinel.cy's — absent model,
-// inference error, or malformed judgement never reads as assent.
+// the resident substrate (judge_action_ex — mesh seat first, sentinel
+// fallback): same intent, four lenses, dissent preserved. Fail semantics
+// mirror sentinel.cy's — absent model, inference error, or malformed
+// judgement never reads as assent.
 host det fn jstrf(o: {str: Json}, k: str) -> str {
     if has(o, k) {
         match o[k] { Json::Str(s) => { return s; } _ => { } }
@@ -820,40 +767,25 @@ host fn seat_lens(seat: str) -> str {
     return base + "\nYour lens: utility versus risk. Ordinary reversible work should not be blocked. ALLOW what clearly serves the request.";
 }
 
-host fn council_neural(topic: str) -> str cap sentinel {
+host fn council_neural(topic: str) -> str cap sentinel, net, crypto, fs {
     let seats = ["skeptic", "operator", "careful", "pragmatist"];
     var vs: [Vote] = [];
     var neural = 0;
     for i in 0..len(seats) {
         let seat = seats[i];
-        let prompt = "PROPOSED ACTION\n" + topic + "\n\nVOTE";
         let t0 = time_ms();
-        let res = sentinel_generate(prompt, seat_lens(seat), 24, 512);
+        let judged = judge_action_ex("council:" + seat, topic, "", seat_lens(seat));
         let latency_us = (time_ms() - t0) * 1000;
         var approve = false;
         var reason = "no judgement";
         var counted = false;
-        match res {
-            Json::Obj(r) => {
-                if jstrf(r, "status") == "ok" {
-                    let lines = split(jstrf(r, "text"), "\n");
-                    if len(lines) > 0 {
-                        let v0 = lines[0];
-                        if v0 == "ALLOW" || v0 == "allow" {
-                            approve = true;
-                            counted = true;
-                        }
-                        if v0 == "DENY" || v0 == "deny" {
-                            approve = false;
-                            counted = true;
-                        }
-                        if len(lines) > 1 {
-                            reason = lines[1];
-                        }
-                    }
-                }
+        let parts = split(judged, "|");
+        if parts[0] == "allow" || parts[0] == "deny" {
+            approve = parts[0] == "allow";
+            counted = true;
+            if len(parts) > 1 && parts[1] != "" {
+                reason = parts[1];
             }
-            _ => { }
         }
         if counted {
             neural = neural + 1;
