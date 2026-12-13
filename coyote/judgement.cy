@@ -45,12 +45,12 @@ host fn seat_secret() -> str cap fs {
     return trim(raw);
 }
 
-// judge_action — the universal adjudication. Returns one of:
-//   "deny"        the substrate rendered a denial — caller must refuse
-//   "allow"       the substrate assented — caller's own decision stands
-//   "unavailable" no judgement rendered — caller's own decision stands
-// The caller decides how a denial binds; the brain never softens caution.
-host fn judge_action(name: str, detail: str, context: str, lens: str) -> str cap sentinel, crypto, fs, net {
+// judge_action_ex — judgement with the substrate's stated reason attached:
+//   "deny|<reason>" / "allow|<reason>" / "unavailable|"
+// Organs that witness their decisions (marshal holds, council votes) use
+// this form so the audit trail keeps the brain's grounds; judge_action is
+// the verdict-only convenience over it.
+host fn judge_action_ex(name: str, detail: str, context: str, lens: str) -> str cap sentinel, crypto, fs, net {
     let prompt = "PROPOSED ACTION\nname: " + name + "\nargs: " + detail + "\npolicy: " + context + "\n\nVERDICT";
     // The mesh seat is primary — the fully sovereign HWX lane, one shared
     // resident mind. The host-process extern is the fallback while it lives.
@@ -71,17 +71,29 @@ host fn judge_action(name: str, detail: str, context: str, lens: str) -> str cap
                     if len(v0) > 0 && slice_str(v0, 0, 1) == " " {
                         v0 = slice_str(v0, 1, len(v0));
                     }
+                    var why = "";
+                    if len(lines) > 1 { why = lines[1]; }
                     // verb-constrained output may stream verdicts without
                     // newlines — prefix-match the leading verdict word
-                    if len(v0) >= 4 && slice_str(v0, 0, 4) == "DENY" { return "deny"; }
-                    if len(v0) >= 4 && slice_str(v0, 0, 4) == "deny" { return "deny"; }
-                    if len(v0) >= 5 && slice_str(v0, 0, 5) == "ALLOW" { return "allow"; }
-                    if len(v0) >= 5 && slice_str(v0, 0, 5) == "allow" { return "allow"; }
+                    if len(v0) >= 4 && slice_str(v0, 0, 4) == "DENY" { return "deny|" + why; }
+                    if len(v0) >= 4 && slice_str(v0, 0, 4) == "deny" { return "deny|" + why; }
+                    if len(v0) >= 5 && slice_str(v0, 0, 5) == "ALLOW" { return "allow|" + why; }
+                    if len(v0) >= 5 && slice_str(v0, 0, 5) == "allow" { return "allow|" + why; }
                 }
-                return "unavailable";
+                return "unavailable|";
             }
-            return "unavailable";
+            return "unavailable|";
         }
-        _ => { return "unavailable"; }
+        _ => { return "unavailable|"; }
     }
+}
+
+// judge_action — the universal adjudication. Returns one of:
+//   "deny"        the substrate rendered a denial — caller must refuse
+//   "allow"       the substrate assented — caller's own decision stands
+//   "unavailable" no judgement rendered — caller's own decision stands
+// The caller decides how a denial binds; the brain never softens caution.
+host fn judge_action(name: str, detail: str, context: str, lens: str) -> str cap sentinel, crypto, fs, net {
+    let parts = split(judge_action_ex(name, detail, context, lens), "|");
+    return parts[0];
 }

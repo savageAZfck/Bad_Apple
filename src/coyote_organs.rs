@@ -52,7 +52,9 @@ fn organs_src() -> PathBuf {
                     return candidate;
                 }
             }
-            PathBuf::from("/Users/savag3/bad_apple/coyote/badapple_organs.cy")
+            std::env::var("HOME")
+                .map(|h| PathBuf::from(h).join("bad_apple/coyote/badapple_organs.cy"))
+                .unwrap_or_else(|_| PathBuf::from("/Users/savag3/bad_apple/coyote/badapple_organs.cy"))
         })
 }
 

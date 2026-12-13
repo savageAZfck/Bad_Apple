@@ -567,10 +567,13 @@ final class ANEOutputAutomaton {
     static var lastInitFailure = ""
     static let modelPath = "/var/lib/bad_apple/firewall.mlmodelc"
     static let fingerprintPath = "/var/lib/bad_apple/firewall.patterns.sha"
-    static let coyoteCyPath = "/Users/savag3/bad_apple/coyote/badapple_organs.cy"
+    static let coyoteCyPath = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent("bad_apple/coyote/badapple_organs.cy").path
     static let coyoteDylibPaths = [
-        "/Users/savag3/coyote/target/release/libcoyote.dylib",
-        "/Users/savag3/bad_apple/target/release/libcoyote.dylib",
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("coyote/target/release/libcoyote.dylib").path,
+        FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("bad_apple/target/release/libcoyote.dylib").path,
     ]
 
     private typealias OpenFn = @convention(c) (UnsafePointer<CChar>?, UnsafePointer<CChar>?, Bool) -> UnsafeMutableRawPointer?
