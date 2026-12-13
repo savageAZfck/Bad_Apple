@@ -1789,12 +1789,12 @@ public final class BadAppleInference: @unchecked Sendable {
 // MARK: - Convenience
 
 public extension BadAppleInference {
-    /// Code-level default: Qwen2.5-Coder-7B 4-bit, used when
-    /// `BADAPPLE_MAIN_MODEL` is unset. The shipped launchd plist pins
-    /// `mlx-community/Qwen3-8B-4bit` as the live GPU brain; other models are
-    /// switchable via `badapple model use` or `BADAPPLE_MAIN_MODEL`.
+    /// Code-level default: Qwen3-8B 4-bit, used when
+    /// `BADAPPLE_MAIN_MODEL` is unset. The shipped launchd plist pins the
+    /// same `mlx-community/Qwen3-8B-4bit` as the live GPU brain; other models
+    /// are switchable via `badapple model use` or `BADAPPLE_MAIN_MODEL`.
     public static let defaultConfig = ModelConfig(
-        modelId: "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
+        modelId: "mlx-community/Qwen3-8B-4bit",
         revision: "main",
         maxTokens: 2048,
         temperature: 0.6,

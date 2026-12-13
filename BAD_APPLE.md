@@ -1,6 +1,6 @@
 # Bad Apple — Bare-Metal AI Operating System for macOS
 
-Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. It runs Qwen3-8B 4-bit as the shipped launchd default on Apple Silicon using MLX (the code-level default remains Qwen2.5-Coder-7B 4-bit), with additional models — such as a 9B Qwen 3.5 — switchable at runtime through the model registry. It answers questions, runs local tools, indexes your files, and speaks responses through a local neural TTS server — all without sending anything to the cloud after the models are downloaded once.
+Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. It runs Qwen3-8B 4-bit as the shipped launchd pin and code-level default on Apple Silicon using MLX, with additional models — such as a 9B Qwen 3.5 — switchable at runtime through the model registry. It answers questions, runs local tools, indexes your files, and speaks responses through a local neural TTS server — all without sending anything to the cloud after the models are downloaded once.
 
 Internally it is built as a supervised **actor OS**: every major subsystem — resources, circuit breakers, workspace, persona, P2P, MCP, health, audit, cache, and model registry — runs as a dedicated actor. The Rust CLI, the menu bar, and any MCP client authenticate to the daemon through **SLICKS v2**, a hardware-bound challenge/response protocol signed by the Apple Secure Enclave.
 
@@ -15,7 +15,7 @@ The shipped daemon plist pins `BADAPPLE_MAIN_MODEL=mlx-community/Qwen3-8B-4bit` 
 | Component | Model | Size | Role |
 |---|---|---|---|
 | Target LLM (shipped launchd default) | `mlx-community/Qwen3-8B-4bit` | ~4.7 GB | General chat, tool reasoning, voice |
-| Target LLM (code default / fallback) | `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` | ~4.2 GB | Coding, general chat, and tool reasoning |
+| Target LLM (code default / fallback) | `mlx-community/Qwen3-8B-4bit` | ~4.5 GB | General chat, coding, and tool reasoning |
 | Target LLM (switchable) | `caiovicentino1/Qwen3.5-9B-HLWQ-MLX-4bit` | ~6.2 GB | Heavier general reasoning: `badapple model use <ref>` |
 | Speculative draft (armed) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Resident draft model — proposes tokens, the 7B verifies; `BADAPPLE_SPECULATIVE_DRAFT` in the daemon plist |
 | Fast tier (config-gated) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Optional instant-answer tier; needs `BADAPPLE_FAST_TIER=1` + `BADAPPLE_FAST_MODEL` set |
@@ -380,7 +380,7 @@ target/release/badapple -n 240 "Write me a poem about bare metal"
 
 | Variable | Default / Current | Purpose |
 |---|---|---|
-| `BADAPPLE_MAIN_MODEL` | `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` | Target model for all modes |
+| `BADAPPLE_MAIN_MODEL` | `mlx-community/Qwen3-8B-4bit` | Target model for all modes |
 | `BADAPPLE_DRAFT_MODEL` | (none) | Legacy DFlash draft for the 9B target (unused) |
 | `BADAPPLE_SPECULATIVE_DRAFT` | (none) | Enable `mlx-lm` speculative decoding with an auto-detected small draft |
 | `BADAPPLE_NUM_DRAFT_TOKENS` | `2` | Tokens to draft per verification step |

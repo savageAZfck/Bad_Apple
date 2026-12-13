@@ -4852,13 +4852,17 @@ final class BadAppleEngine: @unchecked Sendable {
     }
 
     func unload() async {
+        stopCuriousAutopilotLoop()
         await modelOperationGate.withLock { [self] in
             await unloadModels()
         }
     }
 
     private func unloadModels() async {
-        stopCuriousAutopilotLoop()
+        // NOTE: intentionally does not stop the Curious loop — model
+        // switches call this on every load, and killing the loop here
+        // left consolidation/dream permanently dead after the first
+        // load. Explicit unload() above stops the loop.
         await inference.unload()
         let (mid, reserved) = stateLock.withLock { () -> (String, UInt64) in
             _isLoaded = false

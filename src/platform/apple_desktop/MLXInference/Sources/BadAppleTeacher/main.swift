@@ -1,6 +1,6 @@
 // BadAppleTeacher — teacher-forced distillation scorer.
 //
-// Loads a local MLX model snapshot (e.g. Qwen3-14B-4bit) and, for each
+// Loads a local MLX model snapshot (e.g. Qwen3-8B-4bit) and, for each
 // input text, emits per-position top-k next-token log-probabilities as
 // a safetensors file for `coyote-apple distill-corpus`.
 //

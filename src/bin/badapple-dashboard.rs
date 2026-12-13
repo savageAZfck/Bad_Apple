@@ -487,7 +487,7 @@ fn adapt_runtime_status(mut v: Value) -> Value {
                 .into_iter()
                 .next()
         })
-        .unwrap_or_else(|| "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit".to_string());
+        .unwrap_or_else(|| "mlx-community/Qwen3-8B-4bit".to_string());
     // Prefer the first non-embedding active model as the "main" model the
     // dashboard splash refers to. Embedding-only loads shouldn't be the hero.
     let main_id = obj

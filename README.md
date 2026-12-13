@@ -22,7 +22,7 @@ bar — with the parts a creature needs, not just the parts a demo needs:
 
 | Organ | Implementation |
 |---|---|
-| **Main brain** | Qwen3-8B, 4-bit, MLX, on the **GPU** (launchd default; Qwen2.5-Coder-7B remains the code-level fallback, switchable via `badapple model use`/`BADAPPLE_MAIN_MODEL`) |
+| **Main brain** | Qwen3-8B, 4-bit, MLX, on the **GPU** (launchd pin and code-level default; switchable via `badapple model use`/`BADAPPLE_MAIN_MODEL`) |
 | **Second brain** | Qwen3-4B, int8, sharded stateful CoreML, on the **Neural Engine** (~7–10 tok/s at <1% CPU — 100% of runtime ops prefer ANE) |
 | **Reflexes** | Qwen2.5-0.5B fast tier for simple queries — answers without waking a big brain |
 | **Eyes** | Screen capture → Qwen2-VL-2B change-narration → `Saw:` percepts |
@@ -194,7 +194,7 @@ badapple CLI / menu bar / voice / dashboard (127.0.0.1:8787)
               │
               ▼
    badapple-engine  (Swift daemon — the organism's body)
-   ├─ Brain GPU:  Qwen3-8B 4-bit via MLX (Qwen2.5-Coder-7B fallback)
+   ├─ Brain GPU:  Qwen3-8B 4-bit via MLX
    │              + resident 0.5B fast tier
    │              + reusable prompt-prefix KV cache
    ├─ Brain ANE:  Qwen3-4B int8 via sharded stateful CoreML
