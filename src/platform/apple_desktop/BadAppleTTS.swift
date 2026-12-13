@@ -402,10 +402,14 @@ private final class TTSServer {
         let outputURL: URL
         let result: SynthesisResult
         let sentenceSilence = sentenceSilenceFor(cleanText)
-        if let piperResult = synthesizeWithPiperIfAvailable(text: cleanText, voice: voiceName, lengthScale: lengthScale, sentenceSilence: sentenceSilence, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav")), piperResult.error == nil {
+        let piperAttempt = synthesizeWithPiperIfAvailable(text: cleanText, voice: voiceName, lengthScale: lengthScale, sentenceSilence: sentenceSilence, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav"))
+        if let piperResult = piperAttempt, piperResult.error == nil {
             outputURL = piperResult.url
             result = piperResult
         } else {
+            if let piperError = piperAttempt?.error {
+                logError("Piper synthesis failed (\(piperError.localizedDescription)) — falling back to AVFoundation")
+            }
             guard let voice = resolveVoice(voiceName) else {
                 throw TTSError.voiceNotFound(voiceName)
             }
@@ -857,10 +861,15 @@ private final class TTSServer {
         ]
 
         // Piper expects to find its espeak-ng data and libonnxruntime. Set a
-        // reasonable working directory and PATH.
+        // reasonable working directory and PATH. Inherit the full
+        // environment (HOME, DYLD_*, ...) — a stripped env makes the pip
+        // entrypoint fail silently and the caller falls back to robotic
+        // AVSpeech with no trace of why.
         let venvBin = binary.deletingLastPathComponent()
-        let pathEnv = ProcessInfo.processInfo.environment["PATH"] ?? ""
-        process.environment = ["PATH": "\(venvBin.path):\(pathEnv)"]
+        var env = ProcessInfo.processInfo.environment
+        let pathEnv = env["PATH"] ?? "/usr/bin:/bin"
+        env["PATH"] = "\(venvBin.path):\(pathEnv)"
+        process.environment = env
         process.currentDirectoryURL = binary.deletingLastPathComponent()
 
         let pipe = Pipe()

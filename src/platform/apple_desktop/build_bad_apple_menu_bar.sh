@@ -87,6 +87,32 @@ fi
     exit 1
 }
 
+# Provision the Piper runtime the TTS server shells out to. The install is
+# native-only apart from this one exception: Piper ships no macOS standalone
+# build, and the server discovers the binary at this venv path first.
+PIPER_VENV="${HOME}/.local/share/badapple/venv"
+if [[ ! -x "${PIPER_VENV}/bin/piper" ]]; then
+    echo "Provisioning Piper runtime (${PIPER_VENV})..."
+    python3 -m venv "${PIPER_VENV}"
+    "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1"
+fi
+
+# Fetch the default Piper voice (en_US-amy-medium) into a cache like the
+# Metal shaders above — the repo carries no voice files, and shipping an
+# app bundle without one silently demotes speech to the robotic fallback.
+PIPER_VOICE_CACHE="${HOME}/.cache/badapple/piper-voices/en_US-amy-medium"
+PIPER_VOICE_SHA256="b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18"
+mkdir -p "${PIPER_VOICE_CACHE}"
+if [[ ! -f "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" || "$(shasum -a 256 "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" | awk '{print $1}')" != "${PIPER_VOICE_SHA256}" ]]; then
+    echo "Fetching Piper voice en_US-amy-medium..."
+    curl -fL --retry 3 -o "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx"
+    curl -fL --retry 3 -o "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx.json" "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx.json"
+    [[ "$(shasum -a 256 "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" | awk '{print $1}')" == "${PIPER_VOICE_SHA256}" ]] || {
+        echo "Piper voice integrity verification failed." >&2
+        exit 1
+    }
+fi
+
 echo "Using BadAppleMLX dylib: ${MLX_DYLIB}"
 echo "Using MLX Metal shaders: ${MLX_METAL_CACHE}"
 
@@ -150,6 +176,13 @@ for src in BadAppleSecurity.swift BadAppleIdentityClient.swift BadAppleHumanLaye
     [[ -f "${REPO_ROOT}/src/platform/apple_desktop/${src}" ]] && LOGIC_SOURCES="${LOGIC_SOURCES} ${REPO_ROOT}/src/platform/apple_desktop/${src}"
 done
 
+# SwiftPM layout drift (out/Products/Release, flat modules): resolve the
+# dylib wherever this toolchain put it before gating on its existence.
+if [[ ! -f "${MLX_DYLIB}" ]]; then
+    MLX_DYLIB="$(find "${MLX_INFERENCE_DIR}/.build" -name "libBadAppleMLX.dylib" -not -path "*.dSYM*" 2>/dev/null | sort | head -1)"
+    [[ -n "${MLX_DYLIB}" ]] && MLX_BUILD_DIR="$(dirname "${MLX_DYLIB}")"
+fi
+
 MLX_SOURCES=""
 MLX_FLAGS=""
 if [[ -n "${MLX_DYLIB}" && -f "${MLX_DYLIB}" ]]; then
@@ -160,13 +193,14 @@ if [[ -n "${MLX_DYLIB}" && -f "${MLX_DYLIB}" ]]; then
     MLX_INCLUDE_DIRS=$(
         {
             echo "${MLX_BUILD_DIR}/Modules"
-            find "${MLX_BUILD_DIR}" -name "module.modulemap" -exec dirname {} \; \
+            echo "${MLX_BUILD_DIR}"
+            find "${MLX_BUILD_DIR}" -name "*.modulemap" -exec dirname {} \; \
                 | grep -v -- "-tool" \
                 | grep -v "ArgumentParser" \
                 | grep -v "ArgumentParserToolInfo" \
                 | sort -u
             # C module source include paths (for _NumericsShims, etc.)
-            find "${MLX_INFERENCE_DIR}/.build/checkouts" -name "module.modulemap" -exec dirname {} \; \
+            find "${MLX_INFERENCE_DIR}/.build" -name "*.modulemap" -exec dirname {} \; \
                 | sort -u
         } | sort -u | tr '\n' ':'
     )
@@ -184,6 +218,18 @@ if [[ -n "${MLX_DYLIB}" && -f "${MLX_DYLIB}" ]]; then
         IFS="${OLD_IFS}"
         echo "${out}"
     )
+    # Per-module modulemaps (yyjson.modulemap, ...) are not auto-discovered
+    # by clang in -I dirs — pass each explicitly, once per module
+    # (GeneratedModuleMaps copies win over build-intermediate duplicates).
+    __mm_seen=" "
+    for mm in $(find "${MLX_INFERENCE_DIR}/.build" -path "*GeneratedModuleMaps*" -name "*.modulemap" 2>/dev/null | sort -u; find "${MLX_INFERENCE_DIR}/.build" -name "*.modulemap" 2>/dev/null | grep -v -- "-tool" | sort -u); do
+        mm_mod="$(basename "${mm}" .modulemap)"
+        case "${__mm_seen}" in
+            *" ${mm_mod} "*) continue ;;
+        esac
+        __mm_seen="${__mm_seen}${mm_mod} "
+        MLX_FLAGS="${MLX_FLAGS} -Xcc -fmodule-map-file=${mm}"
+    done
     MLX_FLAGS="${MLX_FLAGS} ${MLX_DYLIB} -Xlinker -rpath -Xlinker @executable_path/../Libraries"
 fi
 
@@ -320,9 +366,11 @@ echo "Building badapple-tts..."
 echo "Installed badapple-tts into ${BUILD_DIR}."
 install -d "${CONTENTS_DIR}/Resources"
 # Bundle Piper voices for the native TTS server so the app is self-contained.
+install -d "${CONTENTS_DIR}/Resources/voices"
 if [[ -d "${REPO_ROOT}/voices" ]]; then
-    install -d "${CONTENTS_DIR}/Resources/voices"
     install -m 644 "${REPO_ROOT}/voices"/*.onnx* "${CONTENTS_DIR}/Resources/voices/" 2>/dev/null || true
+else
+    install -m 644 "${PIPER_VOICE_CACHE}"/*.onnx* "${CONTENTS_DIR}/Resources/voices/"
 fi
 # Bundle the web dashboard (Control Center) and its static assets.
 if [[ -d "${REPO_ROOT}/web" ]]; then
