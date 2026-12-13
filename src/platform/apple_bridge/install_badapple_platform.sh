@@ -156,11 +156,33 @@ fi
 # native-only with this one exception: Piper has no macOS standalone build,
 # and the server discovers the binary at this venv path first.
 PIPER_VENV="${CONSOLE_HOME}/.local/share/badapple/venv"
-if [[ ! -x "${PIPER_VENV}/bin/piper" ]]; then
-    echo "Provisioning Piper runtime (${PIPER_VENV})..."
-    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" python3 -m venv "${PIPER_VENV}"
-    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1"
+if ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper" >/dev/null 2>&1; then
+    echo "Provisioning Piper/Kokoro runtime (${PIPER_VENV})..."
+    PYBIN=""
+    for cand in python3.12 python3.11 python3.10; do
+        command -v "${cand}" >/dev/null 2>&1 && { PYBIN="${cand}"; break; }
+    done
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" rm -rf "${PIPER_VENV}"
+    if [[ -n "${PYBIN}" ]]; then
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PYBIN}" -m venv "${PIPER_VENV}"
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1" kokoro-onnx soundfile
+    else
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv python install 3.12
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv venv --python 3.12 "${PIPER_VENV}"
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv pip install --python "${PIPER_VENV}/bin/python3" "piper-tts==1.9.1" kokoro-onnx soundfile
+    fi
     chown -R "${CONSOLE_USER}":"${CONSOLE_GROUP}" "${CONSOLE_HOME}/.local/share/badapple"
+fi
+KOKORO_DIR="${CONSOLE_HOME}/.local/share/badapple/kokoro"
+KOKORO_MODEL_SHA256="f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96"
+KOKORO_VOICES_SHA256="bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
+if [[ ! -f "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" || "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" 2>/dev/null | awk '{print $1}')" != "${KOKORO_MODEL_SHA256}" ]]; then
+    echo "Fetching Kokoro model..."
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" mkdir -p "${KOKORO_DIR}"
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" curl -fL --retry 3 -o "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.fp16.onnx"
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" curl -fL --retry 3 -o "${KOKORO_DIR}/voices-v1.0.bin" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin"
+    [[ "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" | awk '{print $1}')" == "${KOKORO_MODEL_SHA256}" && "$(shasum -a 256 "${KOKORO_DIR}/voices-v1.0.bin" | awk '{print $1}')" == "${KOKORO_VOICES_SHA256}" ]] || fail "Kokoro model integrity verification failed"
 fi
 install -d -o root -g wheel -m 750 "${BACKUP_ROOT}"
 BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/${RELEASE_ID}.XXXXXX")"
