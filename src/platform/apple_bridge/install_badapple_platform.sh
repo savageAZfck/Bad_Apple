@@ -156,7 +156,7 @@ fi
 # native-only with this one exception: Piper has no macOS standalone build,
 # and the server discovers the binary at this venv path first.
 PIPER_VENV="${CONSOLE_HOME}/.local/share/badapple/venv"
-if ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper" >/dev/null 2>&1; then
+if ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper, transformers" >/dev/null 2>&1; then
     echo "Provisioning Piper/Kokoro runtime (${PIPER_VENV})..."
     PYBIN=""
     for cand in python3.12 python3.11 python3.10; do
@@ -165,12 +165,12 @@ if ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pyt
     sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" rm -rf "${PIPER_VENV}"
     if [[ -n "${PYBIN}" ]]; then
         sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PYBIN}" -m venv "${PIPER_VENV}"
-        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1" kokoro-onnx soundfile
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1" kokoro-onnx soundfile parler-tts
     else
         sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" sh -c 'curl -LsSf https://astral.sh/uv/install.sh | sh'
         sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv python install 3.12
         sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv venv --python 3.12 "${PIPER_VENV}"
-        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv pip install --python "${PIPER_VENV}/bin/python3" "piper-tts==1.9.1" kokoro-onnx soundfile
+        sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" PATH="${CONSOLE_HOME}/.local/bin:${PATH}" uv pip install --python "${PIPER_VENV}/bin/python3" "piper-tts==1.9.1" kokoro-onnx soundfile parler-tts
     fi
     chown -R "${CONSOLE_USER}":"${CONSOLE_GROUP}" "${CONSOLE_HOME}/.local/share/badapple"
 fi
@@ -183,6 +183,12 @@ if [[ ! -f "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" || "$(shasum -a 256 "${KOKORO_D
     sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" curl -fL --retry 3 -o "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.fp16.onnx"
     sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" curl -fL --retry 3 -o "${KOKORO_DIR}/voices-v1.0.bin" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin"
     [[ "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" | awk '{print $1}')" == "${KOKORO_MODEL_SHA256}" && "$(shasum -a 256 "${KOKORO_DIR}/voices-v1.0.bin" | awk '{print $1}')" == "${KOKORO_VOICES_SHA256}" ]] || fail "Kokoro model integrity verification failed"
+fi
+PARLER_DIR="${CONSOLE_HOME}/.local/share/badapple/parler/parler-tts-mini-v1"
+PARLER_REVISION="0392b9451a601e528fd863bbb0598431fee810d9"
+if [[ ! -f "${PARLER_DIR}/config.json" ]]; then
+    echo "Fetching Parler-TTS model..."
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/huggingface-cli" download parler-tts/parler-tts-mini-v1 --revision "${PARLER_REVISION}" --local-dir "${PARLER_DIR}"
 fi
 install -d -o root -g wheel -m 750 "${BACKUP_ROOT}"
 BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/${RELEASE_ID}.XXXXXX")"

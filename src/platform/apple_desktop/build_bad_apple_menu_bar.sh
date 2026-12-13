@@ -91,7 +91,7 @@ fi
 # native-only apart from this one exception: Piper ships no macOS standalone
 # build, and the server discovers the binary at this venv path first.
 PIPER_VENV="${HOME}/.local/share/badapple/venv"
-if ! "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper" >/dev/null 2>&1; then
+if ! "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper, transformers" >/dev/null 2>&1; then
     echo "Provisioning Piper/Kokoro runtime (${PIPER_VENV})..."
     # Kokoro's onnxruntime needs Python >= 3.10; the system python3 may be
     # older (Command Line Tools ships 3.9). Prefer a newer interpreter,
@@ -103,13 +103,13 @@ if ! "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper" >/dev/null 2>&1;
     rm -rf "${PIPER_VENV}"
     if [[ -n "${PYBIN}" ]]; then
         "${PYBIN}" -m venv "${PIPER_VENV}"
-        "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1" kokoro-onnx soundfile
+        "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1" kokoro-onnx soundfile parler-tts
     else
         curl -LsSf https://astral.sh/uv/install.sh | sh
         export PATH="${HOME}/.local/bin:${PATH}"
         uv python install 3.12
         uv venv --python 3.12 "${PIPER_VENV}"
-        uv pip install --python "${PIPER_VENV}/bin/python3" "piper-tts==1.9.1" kokoro-onnx soundfile
+        uv pip install --python "${PIPER_VENV}/bin/python3" "piper-tts==1.9.1" kokoro-onnx soundfile parler-tts
     fi
 fi
 # Kokoro model files (fp16 core + voices), sha256-pinned like the others.
@@ -125,6 +125,13 @@ if [[ ! -f "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" || "$(shasum -a 256 "${KOKORO_D
         echo "Kokoro model integrity verification failed." >&2
         exit 1
     }
+fi
+# Parler-TTS mini model (described-voice engine), revision-pinned.
+PARLER_DIR="${HOME}/.local/share/badapple/parler/parler-tts-mini-v1"
+PARLER_REVISION="0392b9451a601e528fd863bbb0598431fee810d9"
+if [[ ! -f "${PARLER_DIR}/config.json" ]]; then
+    echo "Fetching Parler-TTS model..."
+    "${PIPER_VENV}/bin/huggingface-cli" download parler-tts/parler-tts-mini-v1 --revision "${PARLER_REVISION}" --local-dir "${PARLER_DIR}"
 fi
 
 # Fetch the default Piper voice (en_US-amy-medium) into a cache like the
