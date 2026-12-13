@@ -11,7 +11,7 @@ import "sys.cy";
 import "strlib.cy";
 import "judgement.cy";
 
-cap fs, net, crypto
+cap fs, net, crypto, sentinel
 
 // ── types ──────────────────────────────────────────────────────────────
 
@@ -90,7 +90,7 @@ host det fn layer_re(key: str) -> Json {
     });
 }
 
-host fn plan(model_dir: str, hosts: [str], mem_gb: [f64]) -> Json cap fs, sentinel {
+host fn plan(model_dir: str, hosts: [str], mem_gb: [f64]) -> Json cap fs, sentinel, crypto, net {
     let cfgj = json_parse(read_file(model_dir + "/config.json"));
     match cfgj {
         Json::Obj(cfg) => {

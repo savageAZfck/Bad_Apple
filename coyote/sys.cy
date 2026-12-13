@@ -127,6 +127,9 @@ extern det fn str_upper(s: str) -> str;
 // ── ledger forensics (cap fs, crypto) ──────────────────────────────────
 // read bytes [offset..EOF] of a file as utf8-lossy text — ledger tailing.
 extern det fn fs_read_from(path: str, offset: i64) -> str cap fs;
+// whole-file substring scan (host-accelerated) — ledger redaction checks
+// must not char-scan multi-MB files through the VM.
+extern det fn text_contains(path: str, needle: str) -> bool cap fs;
 // random-access io for model chunk transfers — offsets in bytes.
 extern fn fs_read_at(path: str, off: i64, len: i64) -> str cap fs;  // → hex, "" on err/eof-0
 extern fn fs_write_at(path: str, off: i64, hex: str) -> i64 cap fs; // → bytes written, -1 err

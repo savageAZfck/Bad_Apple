@@ -712,7 +712,7 @@ host det fn with_causal_explanation(f: Json) -> Json {
 
 // dispatch(state, f) — always log; surface/brake per phase.
 // → proposal path or ""
-host fn dispatch(st: Json, f: Json) -> str cap fs, net, proc, sentinel {
+host fn dispatch(st: Json, f: Json) -> str cap fs, net, proc, sentinel, crypto {
     let fe = with_causal_explanation(f);
     log_finding(fe);
     let phase = current_phase(st);

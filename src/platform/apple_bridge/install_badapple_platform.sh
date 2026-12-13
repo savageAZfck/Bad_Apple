@@ -152,6 +152,10 @@ if [[ -d "${REPO_ROOT}/coyote" ]]; then
     mkdir -p /var/lib/bad_apple/organs
     install -m 644 "${REPO_ROOT}"/coyote/*.cy /var/lib/bad_apple/organs/ 2>/dev/null || true
 fi
+# Tool policy the cert suite audits (candidate #3 in check_policy_covers_tools).
+if [[ -f "${REPO_ROOT}/policy.yaml" ]]; then
+    install -m 644 "${REPO_ROOT}/policy.yaml" /var/lib/bad_apple/policy.yaml
+fi
 # Provision the Piper runtime the TTS server shells out to. The install is
 # native-only with this one exception: Piper has no macOS standalone build,
 # and the server discovers the binary at this venv path first.
