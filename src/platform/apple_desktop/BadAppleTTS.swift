@@ -402,8 +402,10 @@ private final class TTSServer {
         let outputURL: URL
         let result: SynthesisResult
         let sentenceSilence = sentenceSilenceFor(cleanText)
-        // Engine order: Parler (described voice, most human) → Kokoro →
-        // Piper neural → AVFoundation fallback.
+        // Engine order: Piper amy (default — one consistent voice) with
+        // Parler/Kokoro available only when explicitly named, then
+        // AVFoundation fallback. (Parler on "Best" made every chunk a
+        // different person via per-request sampling variance.)
         let parlerAttempt = synthesizeWithParlerIfAvailable(text: cleanText, voice: voiceName, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav"))
         if let parlerResult = parlerAttempt, parlerResult.error == nil {
             outputURL = parlerResult.url
@@ -867,9 +869,8 @@ private final class TTSServer {
         if lower == "kokorolatina" || lower == "latina" {
             return ("ef_dora", "es")
         }
-        if lower == "best" || lower == "default" || lower.isEmpty {
-            return ("ef_dora", "es")
-        }
+        // "Best"/"Default" deliberately do not land here: Piper amy is the
+        // default voice (see parlerWanted). Kokoro is explicit-id opt-in.
         // Kokoro voice ids look like "<langLetter>_<name>" (ef_dora, af_heart).
         let langByLetter: [Character: String] = [
             "a": "en-us", "b": "en-gb", "e": "es", "f": "fr", "h": "hi",
@@ -900,13 +901,15 @@ private final class TTSServer {
         return dir
     }
 
-    /// Parler takes the "Best" slot (it is the most human engine we ship)
-    /// plus the explicit Latina/parler aliases. Explicit Kokoro voice ids
-    /// (ef_dora, af_heart, ...) still route to Kokoro.
+    /// Parler is opt-in only (explicit Latina/parler aliases). It must NOT
+    /// take the "Best" slot: per-request sampling makes the timbre drift
+    /// chunk-to-chunk, so a streamed response sounds like several different
+    /// people. The default voice is Piper's en_US-amy-medium — one voice,
+    /// every chunk. Explicit Kokoro ids (ef_dora, af_heart, ...) still
+    /// route to Kokoro.
     private func parlerWanted(for requested: String) -> Bool {
         let lower = requested.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower.isEmpty || lower == "best" || lower == "default"
-            || lower == "parlerlatina" || lower == "latina" || lower == "kokorolatina"
+        return lower == "parlerlatina" || lower == "latina" || lower == "kokorolatina"
     }
 
     private func synthesizeWithParlerIfAvailable(text: String, voice: String, outputURL: URL) -> SynthesisResult? {
