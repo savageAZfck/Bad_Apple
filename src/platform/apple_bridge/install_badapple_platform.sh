@@ -118,7 +118,7 @@ if [[ "${UNSIGNED}" -eq 0 ]]; then
     codesign --verify --strict "${REPO_ROOT}/target/release/badapple-identity"
     codesign --verify --deep --strict "/Applications/Bad Apple.app"
 fi
-echo "Native-only installation (no Python venv required)."
+echo "Native installation (Piper TTS runtime provisioned below)."
 
 if [[ "${MODE}" == "--dry-run" ]]; then
     echo "Dry run passed. Re-run with --install to stage, promote, and health-check services."
@@ -151,6 +151,16 @@ chmod 600 /var/lib/bad_apple/slicks.key
 if [[ -d "${REPO_ROOT}/coyote" ]]; then
     mkdir -p /var/lib/bad_apple/organs
     install -m 644 "${REPO_ROOT}"/coyote/*.cy /var/lib/bad_apple/organs/ 2>/dev/null || true
+fi
+# Provision the Piper runtime the TTS server shells out to. The install is
+# native-only with this one exception: Piper has no macOS standalone build,
+# and the server discovers the binary at this venv path first.
+PIPER_VENV="${CONSOLE_HOME}/.local/share/badapple/venv"
+if [[ ! -x "${PIPER_VENV}/bin/piper" ]]; then
+    echo "Provisioning Piper runtime (${PIPER_VENV})..."
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" python3 -m venv "${PIPER_VENV}"
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pip" install --quiet "piper-tts==1.9.1"
+    chown -R "${CONSOLE_USER}":"${CONSOLE_GROUP}" "${CONSOLE_HOME}/.local/share/badapple"
 fi
 install -d -o root -g wheel -m 750 "${BACKUP_ROOT}"
 BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/${RELEASE_ID}.XXXXXX")"

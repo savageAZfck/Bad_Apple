@@ -1810,12 +1810,24 @@ private final class BadAppleVoiceHost: NSObject, AVSpeechSynthesizerDelegate, @u
 
         switch accent {
         case "en-US":
+            // Premium/enhanced voices first — they sound human. Eloquence is
+            // the robotic 1980s voice and must never be the first choice.
+            for id in [
+                "com.apple.voice.premium.en-US.Zoe",
+                "com.apple.voice.premium.en-US.Evan",
+                "com.apple.voice.enhanced.en-US.Samantha",
+                "com.apple.voice.enhanced.en-US.Ava",
+            ] { if let voice = AVSpeechSynthesisVoice(identifier: id) { return voice } }
+            if let voice = AVSpeechSynthesisVoice.speechVoices()
+                .filter({ $0.language.hasPrefix("en-US") && $0.quality.rawValue >= 2 })
+                .sorted(by: { $0.quality.rawValue > $1.quality.rawValue })
+                .first { return voice }
+            if let voice = AVSpeechSynthesisVoice(language: "en-US") { return voice }
             for id in [
                 "com.apple.eloquence.en-US.Sandy",
                 "com.apple.eloquence.en-US.Shelley",
                 "com.apple.eloquence.en-US.Flo",
             ] { if let voice = AVSpeechSynthesisVoice(identifier: id) { return voice } }
-            if let voice = AVSpeechSynthesisVoice(language: "en-US") { return voice }
         case "uk-UA":
             for id in [
                 "com.apple.voice.premium.uk-UA.Lesya",
