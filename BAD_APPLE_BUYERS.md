@@ -34,7 +34,7 @@ Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. 
 | Component | Model | Size | Role |
 |---|---|---|---|
 | Target LLM (shipped launchd default) | `mlx-community/Qwen3-8B-4bit` | ~4.7 GB | General chat, tool reasoning, voice |
-| Target LLM (code default / fallback) | `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit` | ~4.2 GB | Coding, general chat, and tool reasoning |
+| Target LLM (code default / fallback) | `mlx-community/Qwen3-8B-4bit` | ~4.5 GB | General chat, coding, and tool reasoning |
 | Target LLM (switchable) | `caiovicentino1/Qwen3.5-9B-HLWQ-MLX-4bit` | ~6.2 GB | Heavier general reasoning: `badapple model use <ref>` |
 | Fast tier | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Greetings, identity, time, simple math, deterministic queries |
 | Embeddings | `BAAI/bge-small-en-v1.5` | small | Local document / memory retrieval on CPU |

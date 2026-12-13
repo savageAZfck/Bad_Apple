@@ -511,7 +511,7 @@ final class BadApplePersonaManager: @unchecked Sendable {
         return trimmed.isEmpty ? repoId : trimmed
     }
 
-    /// Set the current model name from a repo id (e.g. `mlx-community/Qwen2.5-Coder-7B-Instruct-4bit`).
+    /// Set the current model name from a repo id (e.g. `mlx-community/Qwen3-8B-4bit`).
     func setCurrentModel(repoId: String) {
         setCurrentModelName(humanReadableModelName(from: repoId))
     }

@@ -10,7 +10,7 @@ struct BadAppleMLXSelfTest {
         }
         let inference = BadAppleInference.defaultConfig
         check(
-            inference.modelId == "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit",
+            inference.modelId == "mlx-community/Qwen3-8B-4bit",
             "unexpected inference model id"
         )
         check(
@@ -329,13 +329,13 @@ struct BadAppleMLXSelfTest {
     /// `BadAppleMLXSelfTest --specbench [prompt]`: load the main model plus
     /// the draft model and run MLXLMCommon's speculative generate, printing
     /// text, tok/s, and draft acceptance. Env overrides:
-    ///   SPEC_BENCH_MAIN   main model id   (default mlx-community/Qwen3-14B-4bit)
+    ///   SPEC_BENCH_MAIN   main model id   (default mlx-community/Qwen3-8B-4bit)
     ///   SPEC_BENCH_DRAFT  draft model id  (default mlx-community/Qwen2.5-0.5B-Instruct-4bit)
     ///   SPEC_BENCH_DRAFTS drafts/cycle    (default 5)
     ///   SPEC_BENCH_TOKENS max tokens      (default 60)
     private static func specBench() async {
         let env = ProcessInfo.processInfo.environment
-        let mainId = env["SPEC_BENCH_MAIN"] ?? "mlx-community/Qwen3-14B-4bit"
+        let mainId = env["SPEC_BENCH_MAIN"] ?? "mlx-community/Qwen3-8B-4bit"
         let draftId = env["SPEC_BENCH_DRAFT"] ?? "mlx-community/Qwen2.5-0.5B-Instruct-4bit"
         let numDrafts = Int(env["SPEC_BENCH_DRAFTS"] ?? "5") ?? 5
         let maxTok = Int(env["SPEC_BENCH_TOKENS"] ?? "60") ?? 60

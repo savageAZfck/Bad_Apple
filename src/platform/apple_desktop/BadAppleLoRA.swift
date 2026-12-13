@@ -33,7 +33,7 @@ private let USAGE = """
   """
 
 private struct Args {
-    var model = "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"
+    var model = "mlx-community/Qwen3-8B-4bit"
     var data = ""
     var out = ""
     var adapter = ""

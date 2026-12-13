@@ -27,7 +27,7 @@ private let HANDSHAKE_MAX_SKEW_MS: Int64 = 30_000
 private let MAX_PROMPT_BYTES = 64 * 1024
 private let MAX_NEW_TOKENS = 4096
 private let MAX_FRAME_BYTES = 1024 * 1024
-private let DEFAULT_MAIN_MODEL = "mlx-community/Qwen2.5-Coder-7B-Instruct-4bit"
+private let DEFAULT_MAIN_MODEL = "mlx-community/Qwen3-8B-4bit"
 private let DEFAULT_FAST_MODEL = "mlx-community/Qwen2.5-0.5B-Instruct-4bit"
 
 // MARK: - Logging
