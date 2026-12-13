@@ -10,7 +10,7 @@ import "sys.cy";
 import "strlib.cy";
 import "judgement.cy";
 
-cap fs, sentinel
+cap fs, sentinel, crypto, net
 
 host det fn forbidden_roots() -> [str] {
     return ["/", "/System", "/private", "/Library", "/root", "/etc",
@@ -512,7 +512,7 @@ host fn cage_from_env() -> Json cap fs {
 
 // ── execute — validate in-language, mutate across the extern boundary ──
 // → Json report {operation, paths, result, elapsed_ms} or {error}
-host fn cage_execute(action: Json, cage: Json) -> Json cap fs, sentinel {
+host fn cage_execute(action: Json, cage: Json) -> Json cap fs, sentinel, crypto, net {
     var roots: [str] = [];
     var home = "";
     var log = "";
@@ -559,7 +559,7 @@ host fn cage_execute(action: Json, cage: Json) -> Json cap fs, sentinel {
 }
 
 // convenience: run a fenced text end-to-end — parse, env cage, execute all.
-host fn cage_run(input: str) -> Json cap fs, sentinel {
+host fn cage_run(input: str) -> Json cap fs, sentinel, crypto, net {
     let cj = cage_from_env();
     match cj {
         Json::Obj(cage) => {

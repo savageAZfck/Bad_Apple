@@ -101,7 +101,7 @@ host fn vault_set(path: str, key: str, value: str) -> bool cap fs, crypto {
 }
 
 // vault_get(path, key) → value or ""
-host fn vault_get(path: str, key: str) -> str cap fs, crypto, sentinel {
+host fn vault_get(path: str, key: str) -> str cap fs, crypto, sentinel, net {
     // Possession of the master key is mechanism; whether this secret
     // should leave the vault is judgement. The substrate reads the key
     // name itself — exfiltration-shaped retrieval patterns read as DENY.

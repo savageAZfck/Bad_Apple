@@ -283,7 +283,7 @@ host fn strs_contains(list: [str], v: str) -> bool {
 }
 
 // register a dir for persistent re-indexing → true when newly added
-host fn register_watch(dir: str) -> bool cap fs, sentinel {
+host fn register_watch(dir: str) -> bool cap fs, sentinel, crypto, net {
     var canon = fs_realpath(dir);
     if canon == "" { canon = dir; }
     // Indexing a directory means reading everything in it forever — the

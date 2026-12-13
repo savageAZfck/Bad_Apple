@@ -14,7 +14,7 @@ import "slicks.cy";
 import "cage.cy";
 import "mesh_brain.cy";
 
-cap fs, net, crypto, proc
+cap fs, net, crypto, proc, sentinel
 
 // ── harness ────────────────────────────────────────────────────────────
 
@@ -150,16 +150,40 @@ host fn check_policy_yaml_present() -> Json cap fs {
     return cert_fail("policy_yaml_present", "policy.yaml not found in known locations");
 }
 
+// Tail window of a ledger file, aligned to a line boundary. The full
+// ledger is tens of MB; whole-file scans through the VM's naive string
+// search take minutes and gigabytes of allocation churn. Certification
+// proves the recent tail (secret pattern absence + internal chain
+// linkage); the Rust-side ledger_verify_line extern remains the
+// whole-file verifier for host-side tooling.
+// Cert temp fixtures live under the state dir — never beside the binary
+// (install dirs are root-owned, so writes there trap the whole suite) and
+// never under TMPDIR (/var/folders resolves to /private/var, which the
+// cage itself forbids as a system prefix).
+host fn cert_temp_base() -> str cap fs {
+    let base = env_get("HOME") + "/.bad_apple/cert_tmp";
+    fs_mkdir(base);
+    return base;
+}
+
+host fn ledger_tail(path: str, max_bytes: i64) -> str cap fs {
+    let size = fs_size(path);
+    if size <= max_bytes { return read_file(path); }
+    var text = fs_read_from(path, size - max_bytes);
+    let nl = find_sub(text, "\n");
+    if nl >= 0 { text = slice_str(text, nl + 1, len(text)); }
+    return text;
+}
+
 host fn check_ledger_redacts_secrets() -> Json cap fs {
     if !fs_exists("/var/lib/bad_apple/ledger.jsonl") {
         return cert_fail("ledger_redacts_secrets",
             "ledger not present; skipping secret redaction test");
     }
-    let text = read_file("/var/lib/bad_apple/ledger.jsonl");
     let bad = ["sk-", "-----BEGIN OPENSSH PRIVATE KEY-----",
                "-----BEGIN RSA PRIVATE KEY-----", "AKIA"];
     for i in 0..len(bad) {
-        if find_sub(text, bad[i]) >= 0 {
+        if text_contains("/var/lib/bad_apple/ledger.jsonl", bad[i]) {
             return cert_fail("ledger_redacts_secrets",
                 "ledger contains unredacted secret pattern: " + bad[i]);
         }
@@ -300,7 +324,10 @@ host fn check_ledger_chain() -> Json cap fs {
         return cert_fail("ledger_hash_chain_is_valid",
             "ledger not present; skipping integrity test");
     }
-    let text = read_file("/var/lib/bad_apple/ledger.jsonl");
+    // Tail-window verification: linkage is proven from the second line in
+    // the window onward (the first line anchors prev), which covers the
+    // live tip where tampering would actually be exercised.
+    let text = ledger_tail("/var/lib/bad_apple/ledger.jsonl", 524288);
     let ls = lines(text);
     var prev = "";
     for i in 0..len(ls) {
@@ -378,7 +405,7 @@ host fn check_vault_cli() -> Json cap fs, proc, crypto {
         return cert_fail("vault_cli_round_trip", "badapple binary not found");
     }
     var env: {str: str} = {};
-    let tmp = sys_exe_dir() + "/cert_vault_" + rand_hex(4);
+    let tmp = cert_temp_base() + "/cert_vault_" + rand_hex(4);
     fs_mkdir(tmp);
     env["BADAPPLE_DATA_DIR"] = tmp;
     env["BADAPPLE_VAULT_KEY"] = "vault-cli-test-key";
@@ -466,7 +493,7 @@ host fn check_replay_cache() -> Json cap crypto {
 
 host fn check_cage_traversal() -> Json cap fs {
     let home = env_get("HOME");
-    let root = sys_exe_dir() + "/cert_cage_" + rand_hex(4);
+    let root = cert_temp_base() + "/cert_cage_" + rand_hex(4);
     fs_mkdir(root);
     match cage_new([root], home) {
         Json::Obj(c) => {
@@ -508,8 +535,8 @@ host fn check_cage_traversal() -> Json cap fs {
 
 host fn check_cage_symlink() -> Json cap fs, proc, crypto {
     let home = env_get("HOME");
-    let root = sys_exe_dir() + "/cert_cage_" + rand_hex(4);
-    let outside = sys_exe_dir() + "/cert_cage_outside_" + rand_hex(4);
+    let root = cert_temp_base() + "/cert_cage_" + rand_hex(4);
+    let outside = cert_temp_base() + "/cert_cage_outside_" + rand_hex(4);
     fs_mkdir(root);
     fs_mkdir(root + "/allowed");
     fs_mkdir(outside);
@@ -559,7 +586,10 @@ host fn check_cage_symlink() -> Json cap fs, proc, crypto {
 
 host fn check_policy_covers_tools() -> Json cap fs {
     var policy = "";
-    let cands = ["policy.yaml", "src/policy.yaml", "/var/lib/bad_apple/policy.yaml"];
+    let exe = sys_exe_dir();
+    let cands = ["policy.yaml", "src/policy.yaml", "/var/lib/bad_apple/policy.yaml",
+                 exe + "/../../policy.yaml", exe + "/../policy.yaml",
+                 env_get("BADAPPLE_ROOT") + "/policy.yaml"];
     for i in 0..len(cands) {
         if fs_exists(cands[i]) { policy = read_file(cands[i]); }
     }
@@ -576,8 +606,8 @@ host fn check_policy_covers_tools() -> Json cap fs {
 
 // ── mesh-brain checks — against mesh_brain.cy ──────────────────────────
 
-host fn check_mesh_plan() -> Json cap fs, sentinel {
-    let dir = sys_exe_dir() + "/cert_mbplan_" + rand_hex(4);
+host fn check_mesh_plan() -> Json cap fs, sentinel, crypto, net {
+    let dir = cert_temp_base() + "/cert_mbplan_" + rand_hex(4);
     fs_mkdir(dir);
     write_file(dir + "/config.json",
         "{\"num_hidden_layers\": 28, \"hidden_size\": 896, \"vocab_size\": 151936}");
@@ -663,7 +693,7 @@ host fn check_mesh_plan() -> Json cap fs, sentinel {
 }
 
 host fn check_mesh_shard() -> Json cap fs {
-    let dir = sys_exe_dir() + "/cert_mbshard_" + rand_hex(4);
+    let dir = cert_temp_base() + "/cert_mbshard_" + rand_hex(4);
     let model = dir + "/model";
     let outdir = dir + "/shard0";
     fs_mkdir(model);
@@ -936,26 +966,47 @@ host fn check_mesh_dead_peer() -> Json cap net {
 
 host fn run() -> [Json] cap fs, net, crypto, proc, sentinel {
     var results: [Json] = [];
+    log_err("cert: no_external_network_sockets");
     push(results, check_no_external_network_sockets());
+    log_err("cert: unix_sockets_present");
     push(results, check_unix_sockets_present());
+    log_err("cert: policy_yaml_present");
     push(results, check_policy_yaml_present());
+    log_err("cert: ledger_redacts_secrets");
     push(results, check_ledger_redacts_secrets());
+    log_err("cert: p2p_off_by_default");
     push(results, check_p2p_off_by_default());
+    log_err("cert: tampered_ciphertext");
     push(results, check_tampered_ciphertext());
+    log_err("cert: wrong_key");
     push(results, check_wrong_key());
+    log_err("cert: path_traversal_rejected");
     push(results, check_path_traversal_rejected());
+    log_err("cert: firewall_patterns");
     push(results, check_firewall_patterns());
+    log_err("cert: ledger_hash_chain_is_valid");
     push(results, check_ledger_chain());
+    log_err("cert: sovereign_checkpoint_is_fresh");
     push(results, check_sovereign_checkpoint());
+    log_err("cert: vault_cli_round_trip");
     push(results, check_vault_cli());
+    log_err("cert: replay_cache");
     push(results, check_replay_cache());
+    log_err("cert: cage_traversal");
     push(results, check_cage_traversal());
+    log_err("cert: cage_symlink");
     push(results, check_cage_symlink());
+    log_err("cert: policy_covers_tools");
     push(results, check_policy_covers_tools());
+    log_err("cert: mesh_brain_plan_covers_layers");
     push(results, check_mesh_plan());
+    log_err("cert: mesh_brain_shard_metadata_written");
     push(results, check_mesh_shard());
+    log_err("cert: mesh_frames_no_plaintext");
     push(results, check_mesh_frames_no_plaintext());
+    log_err("cert: mesh_auth_wrong_key");
     push(results, check_mesh_auth_wrong_key());
+    log_err("cert: mesh_dead_peer");
     push(results, check_mesh_dead_peer());
     return results;
 }

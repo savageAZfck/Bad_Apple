@@ -552,7 +552,7 @@ host det fn mcp_handle_request(line: str) -> Json {
 }
 
 // full tools/call — gate + agent round-trip.
-host fn mcp_tools_call(req: Json) -> Json cap cortex, sentinel {
+host fn mcp_tools_call(req: Json) -> Json cap cortex, sentinel, crypto, net, fs {
     let gated = mcp_call_gate(req);
     match gated {
         Json::Obj(g) => {

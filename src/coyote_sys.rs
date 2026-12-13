@@ -246,6 +246,8 @@ const CLI_CY: &str = include_str!("../coyote/cli.cy");
 const MIL_CY: &str = include_str!("../coyote/mil.cy");
 const LAYER_CY: &str = include_str!("../coyote/layer.cy");
 const INSPECT_CY: &str = include_str!("../coyote/inspect.cy");
+const JUDGEMENT_CY: &str = include_str!("../coyote/judgement.cy");
+const MESHSEAT_CY: &str = include_str!("../coyote/meshseat.cy");
 
 fn write_embedded_cy(dir: &std::path::Path, name: &str, text: &str) -> Result<(), String> {
     let path = dir.join(name);
@@ -401,6 +403,19 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
             .map(|m| m.len() as i64)
             .unwrap_or(-1);
         Ok(Val::I(n))
+    });
+    vm.bind_extern("text_contains", |args| {
+        let path = arg_str(args, 0)?;
+        let needle = arg_str(args, 1)?;
+        if needle.is_empty() {
+            return Ok(Val::B(true));
+        }
+        let needle_bytes = needle.as_bytes();
+        let haystack = std::fs::read(&path).unwrap_or_default();
+        let found = haystack
+            .windows(needle_bytes.len())
+            .any(|w| w == needle_bytes);
+        Ok(Val::B(found))
     });
     vm.bind_extern("fs_list", |args| {
         let mut names: Vec<String> = std::fs::read_dir(arg_str(args, 0)?)
@@ -1757,6 +1772,8 @@ fn cy_module_vm(entry: &str) -> anyhow::Result<Vm> {
         ("cage.cy", CAGE_CY),
         ("mesh_brain.cy", MESH_BRAIN_CY),
         ("cert.cy", CERT_CY),
+        ("judgement.cy", JUDGEMENT_CY),
+        ("meshseat.cy", MESHSEAT_CY),
         ("protocol.cy", PROTOCOL_CY),
         ("p2p.cy", P2P_CY),
         ("org_policy.cy", ORG_POLICY_CY),

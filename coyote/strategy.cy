@@ -8,7 +8,7 @@
 // A Strategy is a Json::Obj with the serde field names — kv stores the
 // emitted JSON verbatim so Rust and Coyote share the database.
 
-cap fs, proc
+cap fs, proc, sentinel, crypto, net
 
 import "sys.cy";
 import "strlib.cy";
@@ -201,7 +201,7 @@ host det fn jaccard(a: [str], b: [str]) -> f64 {
 
 // best_match(problem) — hybrid score: containment ⇒ 1.0 else Jaccard,
 // discounted by 0.8 + 0.2·reliability; threshold 0.7.
-host fn best_match(db: str, problem: str) -> Json cap fs, sentinel {
+host fn best_match(db: str, problem: str) -> Json cap fs, sentinel, crypto, net {
     let pl = str_lower(problem);
     let pw = split_ws(pl);
     var best = Json::Null;
