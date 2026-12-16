@@ -172,6 +172,9 @@ fn main() -> Result<()> {
         Some("organs") => {
             return run_organs_subcommand(&std::env::args().skip(2).collect::<Vec<_>>())
         }
+        Some("tribrain") => {
+            return bad_apple::tribrain::cli(&std::env::args().skip(2).collect::<Vec<_>>())
+        }
         _ => {}
     }
     let mut args = std::env::args().skip(1);

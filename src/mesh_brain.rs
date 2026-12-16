@@ -745,6 +745,63 @@ pub fn ping(host: &str) -> Result<(i64, Option<usize>, Option<usize>)> {
     ))
 }
 
+/// Ask rank 0 to load its 4B ANE speculative drafter before a hard query.
+/// This keeps the drafter load out of the escalation gate window.
+pub fn preload_drafter(host: &str) -> Result<bool> {
+    let (mut s, cipher) = connect(host, 300)?;
+    write_packet(
+        &mut s,
+        &MeshBrainFrame {
+            op: "preload_drafter".into(),
+            prompt: None,
+            max_tokens: None,
+            token: None,
+            done: None,
+            text: None,
+            error: None,
+            shape: None,
+            dtype: None,
+            layer_start: None,
+            layer_end: None,
+        },
+        &[],
+        cipher.as_ref(),
+    )?;
+    let (resp, _) = read_packet(&mut s, cipher.as_ref())?;
+    if let Some(e) = resp.error {
+        bail!("preload_drafter error: {e}");
+    }
+    Ok(resp.done.unwrap_or(true))
+}
+
+/// Ask rank 0 to release its MLX Metal buffer cache before the gate baseline.
+pub fn flush_cache(host: &str) -> Result<()> {
+    let (mut s, cipher) = connect(host, 60)?;
+    write_packet(
+        &mut s,
+        &MeshBrainFrame {
+            op: "flush_cache".into(),
+            prompt: None,
+            max_tokens: None,
+            token: None,
+            done: None,
+            text: None,
+            error: None,
+            shape: None,
+            dtype: None,
+            layer_start: None,
+            layer_end: None,
+        },
+        &[],
+        cipher.as_ref(),
+    )?;
+    let (resp, _) = read_packet(&mut s, cipher.as_ref())?;
+    if let Some(e) = resp.error {
+        bail!("flush_cache error: {e}");
+    }
+    Ok(())
+}
+
 /// Ask the pipeline to generate: sends the prompt to the embed rank (rank 0)
 /// and returns decoded text produced by the last rank's head.
 pub fn ask(host: &str, prompt: &str, max_tokens: usize) -> Result<String> {

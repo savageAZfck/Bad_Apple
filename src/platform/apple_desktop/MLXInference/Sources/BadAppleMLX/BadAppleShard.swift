@@ -450,6 +450,9 @@ public final class BadAppleShardRuntime: @unchecked Sendable {
         let specURL = shardDir.appendingPathComponent("mesh_brain_rank.json")
         spec = try JSONDecoder().decode(
             MeshBrainRankSpec.self, from: Data(contentsOf: specURL))
+        // Keep MLX's Metal buffer cache small on the rolling-cortex rank so a
+        // long speculative query cannot grow the cache into system swap.
+        Memory.cacheLimit = 128 * 1024 * 1024
         container = try await LLMModelFactory.shared.loadContainer(
             from: shardDir, using: TokenizersLoader())
         let b = box
@@ -693,6 +696,18 @@ public final class BadAppleShardRuntime: @unchecked Sendable {
                     r.layerEnd = spec.layerEnd
                     try await MeshBrainWire.writePacket(
                         to: conn, header: r, payload: nil, key: connKey)
+                case "preload_drafter":
+                    let ok = await BadAppleANEDrafter.shared.ensureReady()
+                    var r = MeshBrainFrame(op: "result")
+                    r.done = ok
+                    if !ok { r.error = "4B ANE drafter not ready" }
+                    try await MeshBrainWire.writePacket(
+                        to: conn, header: r, payload: nil, key: connKey)
+                case "flush_cache":
+                    Memory.clearCache()
+                    try await MeshBrainWire.writePacket(
+                        to: conn, header: MeshBrainFrame(op: "result"),
+                        payload: nil, key: connKey)
                 case "reset":
                     try await handleReset()
                     try await MeshBrainWire.writePacket(
@@ -1002,10 +1017,13 @@ public final class BadAppleShardRuntime: @unchecked Sendable {
                 if specDebug {
                     let tailMs = (ProcessInfo.processInfo.systemUptime - cycleStart) * 1000 - gpuMs
                     let ms = (ProcessInfo.processInfo.systemUptime - cycleStartMark) * 1000
+                    let cacheMB = Memory.cacheMemory / (1024 * 1024)
+                    let activeMB = Memory.activeMemory / (1024 * 1024)
                     FileHandle.standardError.write(
-                        "spec cycle: K=\(cand.count) accepted=\(m + 1) cycle=\(ms)ms draft=\(draftMs)ms gpu=\(gpuMs)ms tail=\(tailMs)ms\n"
+                        "spec cycle: K=\(cand.count) accepted=\(m + 1) cycle=\(ms)ms draft=\(draftMs)ms gpu=\(gpuMs)ms tail=\(tailMs)ms cache=\(cacheMB)MB active=\(activeMB)MB wall=\(Date().timeIntervalSince1970)\n"
                             .data(using: .utf8)!)
                 }
+                Memory.clearCache()
                 if hitEos { break }
                 continue
             }
@@ -1044,6 +1062,7 @@ public final class BadAppleShardRuntime: @unchecked Sendable {
         await container.perform { ctx in
             b.outputText = ctx.tokenizer.decode(tokenIds: b.tokenIds)
         }
+        Memory.clearCache()
         return b.outputText
     }
 }
