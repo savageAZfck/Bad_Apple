@@ -212,6 +212,11 @@ brew tap savageAZfck/bad-apple https://github.com/savageAZfck/homebrew-bad-apple
 brew install --cask bad-apple
 ```
 
+The cask installs the app, the bundled Piper neural voice runtime
+(`en_US-amy-medium`), and all three brains' weights: 4B ANE, 8B GPU, and the
+split 14B cortex. The installer downloads and verifies the split weight
+archive parts from the same release automatically.
+
 ### Direct download
 
 See [bad-apple-releases](https://github.com/savageAZfck/bad-apple-releases)

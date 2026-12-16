@@ -96,16 +96,23 @@ else
   ((warning_count++)) || true
 fi
 
-# Model cache
+# Model cache / bundled Tri-Brain weights
 model_cached=false
+bundled_weights=false
+if [[ -f "$(dirname "$0")/weights.sha256" || -n "${BADAPPLE_WEIGHTS_LOCAL_DIR:-}" ]]; then
+  bundled_weights=true
+  model_cached=true
+fi
 for cache_dir in "$HOME/.cache/badapple" "$HOME/.cache/huggingface"; do
-  if [[ -d "$cache_dir" ]] && find "$cache_dir" -type f -name "*.safetensors" 2>/dev/null | grep -q .; then
+  if [[ "$model_cached" == false && -d "$cache_dir" ]] && find "$cache_dir" -type f -name "*.safetensors" 2>/dev/null | grep -q .; then
     model_cached=true
     break
   fi
 done
 
-if $model_cached; then
+if $bundled_weights; then
+  success "Tri-Brain weights ship with this release (4B ANE + 8B GPU + split 14B)"
+elif $model_cached; then
   success "Model weights cache found"
 else
   warn "No model weights cache found. The first launch will download the 7B model (~4-6 GB)."
