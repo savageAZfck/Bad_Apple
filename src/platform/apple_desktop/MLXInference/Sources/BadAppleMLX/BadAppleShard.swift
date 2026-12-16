@@ -1,10 +1,51 @@
 import CryptoKit
 import Foundation
+import Metal
 import MLX
 import MLXLLM
 import MLXLMCommon
 import MLXRandom
 import Network
+
+// MLX's C API is linked into this dylib; call the wired-limit setter directly
+// so the shard can keep active 14B Metal buffers resident instead of paging
+// them to SSD swap on a 16 GB host.
+@_silgen_name("mlx_set_wired_limit")
+private func badappleMLXSetWiredLimit(
+    _ previous: UnsafeMutablePointer<Int>, _ limit: Int
+) -> Int32
+
+/// Configure MLX's Metal wired + memory limits within the host RAM budget.
+///
+/// On a 16 GB Mac the default MLX memory limit (1.5x the Metal recommended
+/// working set) is larger than physical RAM, and the Metal wired limit is 0,
+/// so active GPU buffers can be paged to SSD swap. Clamp both to a safe
+/// fraction of RAM and wire the active set. Overridable with:
+///   BADAPPLE_MLX_WIRED_LIMIT_MB, BADAPPLE_MLX_MEMORY_LIMIT_MB (0 disables).
+func configureBadAppleMLXMemoryBudget() {
+    let env = ProcessInfo.processInfo.environment
+    let phys = ProcessInfo.processInfo.physicalMemory
+    let lowMem = phys > 0 && phys <= 16 * 1024 * 1024 * 1024
+    let maxWorking = Int(MTLCreateSystemDefaultDevice()?.recommendedMaxWorkingSetSize ?? 0)
+    let wiredMB = Int(env["BADAPPLE_MLX_WIRED_LIMIT_MB"] ?? "") ?? (lowMem ? 9216 : 0)
+    if wiredMB > 0 {
+        var bytes = wiredMB * 1024 * 1024
+        if maxWorking > 0 { bytes = min(bytes, maxWorking) }
+        var previous = 0
+        let rc = badappleMLXSetWiredLimit(&previous, bytes)
+        let msg = "[BadAppleMLX] wired_limit_mb=\(bytes / (1024 * 1024)) "
+            + "previous_mb=\(previous / (1024 * 1024)) max_working_set_mb=\(maxWorking / (1024 * 1024)) rc=\(rc)\n"
+        FileHandle.standardError.write(msg.data(using: .utf8)!)
+    }
+    let memMB = Int(env["BADAPPLE_MLX_MEMORY_LIMIT_MB"] ?? "") ?? (lowMem ? 10240 : 0)
+    if memMB > 0 {
+        var bytes = memMB * 1024 * 1024
+        if maxWorking > 0 { bytes = min(bytes, maxWorking) }
+        Memory.memoryLimit = bytes
+        let msg = "[BadAppleMLX] memory_limit_mb=\(bytes / (1024 * 1024))\n"
+        FileHandle.standardError.write(msg.data(using: .utf8)!)
+    }
+}
 
 // MARK: - Shardable model protocol
 //
@@ -450,8 +491,9 @@ public final class BadAppleShardRuntime: @unchecked Sendable {
         let specURL = shardDir.appendingPathComponent("mesh_brain_rank.json")
         spec = try JSONDecoder().decode(
             MeshBrainRankSpec.self, from: Data(contentsOf: specURL))
-        // Keep MLX's Metal buffer cache small on the rolling-cortex rank so a
-        // long speculative query cannot grow the cache into system swap.
+        // Wire active weights within the RAM budget and keep the Metal buffer
+        // cache small so a long query cannot grow into system swap.
+        configureBadAppleMLXMemoryBudget()
         Memory.cacheLimit = 128 * 1024 * 1024
         container = try await LLMModelFactory.shared.loadContainer(
             from: shardDir, using: TokenizersLoader())

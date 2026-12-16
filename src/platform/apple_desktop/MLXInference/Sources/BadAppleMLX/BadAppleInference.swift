@@ -1731,6 +1731,12 @@ public final class BadAppleInference: @unchecked Sendable {
         Memory.cacheLimit = max(0, bytes)
     }
 
+    /// Wire active Metal buffers within the host RAM budget (see
+    /// configureBadAppleMLXMemoryBudget in BadAppleShard.swift).
+    public static func configureMemoryBudget() {
+        configureBadAppleMLXMemoryBudget()
+    }
+
     /// Drop all cached (free) Metal buffers. Live arrays are untouched.
     public static func releaseBufferCache() {
         Memory.clearCache()

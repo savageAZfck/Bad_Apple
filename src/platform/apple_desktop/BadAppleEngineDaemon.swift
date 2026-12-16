@@ -805,7 +805,13 @@ private func handleAgentRequest(_ raw: String, fd: Int32, writeQueue: DispatchQu
                     temperature: temperature
                 )
             }
-            agentRespond(fd, writeQueue: writeQueue, reqId: reqId, result: ["text": text], error: nil)
+            var payload: [String: Any] = ["text": text]
+            let decodeTps = Double(BadAppleEngine.shared.lastTokensPerSecond)
+            if decodeTps > 0 {
+                payload["decode_tps"] = decodeTps
+                payload["tokens"] = BadAppleEngine.shared.lastTokenCount
+            }
+            agentRespond(fd, writeQueue: writeQueue, reqId: reqId, result: payload, error: nil)
         } catch {
             agentRespond(fd, writeQueue: writeQueue, reqId: reqId, result: nil, error: "inference failed: \(error.localizedDescription)")
         }

@@ -935,6 +935,7 @@ final class BadAppleEngine: @unchecked Sendable {
         )
         let cacheMB = ProcessInfo.processInfo.environment["BADAPPLE_MLX_CACHE_MB"].flatMap(Int.init) ?? 512
         BadAppleInference.limitBufferCache(bytes: cacheMB * 1_048_576)
+        BadAppleInference.configureMemoryBudget()
         updateCuriousAutopilotLoop()
         startEyesPerceptionLoop()
         startANEBrainIfOwner()
@@ -3279,6 +3280,13 @@ final class BadAppleEngine: @unchecked Sendable {
                 maxTokens: maxTokens,
                 temperature: temperature
             )
+            stateLock.withLock {
+                _lastTokensPerSecond = result.tokensPerSecond
+                _lastTokenCount = result.tokenCount
+                _lastDraftAcceptPct = result.draftAcceptPct
+                _lastPrefixCache = result.prefixCache
+                _lastResponseTier = result.tier
+            }
             return outputFirewall.check(postprocessOutput(self.sanitizeToolMarkup(result.text)))
         } catch {
             return "Error: raw generation failed: \(error.localizedDescription)"

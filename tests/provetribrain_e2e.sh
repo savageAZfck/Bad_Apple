@@ -1,14 +1,15 @@
 #!/bin/bash
 # End-to-end proof test: concurrent 26B Tri-Brain inference in Bad_Apple.
 #
-#   Brain 1: 4B ANE resident (native e5rt) -> reflex route + K-token speculative drafter
+#   Brain 1: 4B ANE resident (native e5rt) -> reflex route
 #   Brain 2: 8B MLX GPU daemon            -> everyday/reflex reasoning
-#   Brain 3: 14B split escalation cortex  -> GPU layers 0..20 (:8741) + ANE layers 20..40 (:8744)
+#   Brain 3: 14B full 4-bit GPU escalation cortex (lazy-loaded on hard route)
 #
-# The test boots whatever is missing, runs a simple reflex query that must NOT wake
-# Brain 3, runs a hard reasoning query that must escalate to Brain 3 with 4B ANE
-# speculative drafting, then checks the M3 rolling-cortex gate, the 16 GiB organism
-# footprint gate, the bad-apple ledger chain, and the receipt tips.
+# The test boots Brain 2 only, runs a simple reflex query that must NOT wake
+# Brain 3, runs a hard reasoning query that must unload Brain 2, lazily start
+# Brain 3 (serial K=1, 4B ANE drafter disabled on <=16 GB), tear Brain 3 down,
+# then checks the M3 rolling-cortex gate, the 16 GiB organism footprint gate,
+# the bad-apple ledger chain, and the receipt tips.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -19,6 +20,7 @@ MESH_LOG="${BADAPPLE_TRIBRAIN_MESH_LOG:-/tmp/mesh14_gpu.log}"
 RUN_OUT="${BADAPPLE_TRIBRAIN_E2E_OUT:-/tmp/tribrain_e2e_run.json}"
 RUN_ERR="${BADAPPLE_TRIBRAIN_E2E_ERR:-/tmp/tribrain_e2e_run.err}"
 STATUS_OUT="${BADAPPLE_TRIBRAIN_E2E_STATUS:-/tmp/tribrain_e2e_status.json}"
+STATUS_POST_OUT="${BADAPPLE_TRIBRAIN_E2E_STATUS_POST:-/tmp/tribrain_e2e_status_post.json}"
 VERIFY_OUT="${BADAPPLE_TRIBRAIN_E2E_VERIFY:-/tmp/tribrain_e2e_verify.json}"
 CERT_OUT="${BADAPPLE_TRIBRAIN_E2E_CERT:-/tmp/tribrain_e2e_cert.json}"
 CERT_ERR="${BADAPPLE_TRIBRAIN_E2E_CERT_ERR:-/tmp/tribrain_e2e_cert.err}"
@@ -72,7 +74,8 @@ trap cleanup EXIT INT TERM
 REFLEX_PROMPT="${BADAPPLE_TRIBRAIN_REFLEX_PROMPT:-What is a good hobby for a rainy day?}"
 HARD_PROMPT="${BADAPPLE_TRIBRAIN_HARD_PROMPT:-Design a fault-tolerant distributed consensus protocol for 16GB edge devices and compare the tradeoffs of Raft versus PBFT.}"
 MAX_TOKENS="${BADAPPLE_TRIBRAIN_MAX_TOKENS:-10}"
-DRAFT_K="${BADAPPLE_TRIBRAIN_DRAFT_K:-4}"
+DRAFT_K="${BADAPPLE_TRIBRAIN_DRAFT_K:-0}"
+unset BADAPPLE_ANE_DRAFT BADAPPLE_SPEC_DRAFTS BADAPPLE_MESH14_MODE BADAPPLE_TRIBRAIN_14B_MODE || true
 TAU4="${BADAPPLE_TRIBRAIN_TAU4:-0.012}"
 TAU8="${BADAPPLE_TRIBRAIN_TAU8:-0.024}"
 
@@ -129,48 +132,30 @@ else
 fi
 
 # ---------------------------------------------------------------------------
-# 2. Boot Brain 3 (14B split escalation cortex: GPU prefix + ANE tail) if needed.
-#    tools/mesh14_up.sh starts rank 0 with the 4B ANE drafter env and rank 1 tail.
+# 2. Ensure Brain 3 is asleep. It is started lazily only on a hard 14B route.
 # ---------------------------------------------------------------------------
-echo "[e2e] ensuring Brain 3: 14B split mesh (GPU :8741 layers 0..20 + ANE :8744 layers 20..40)"
-PRE_RANK0_PID="$(lsof -nP -t -iTCP:8741 -sTCP:LISTEN 2>/dev/null | head -n1 || true)"
-PRE_TAIL_PID="$(lsof -nP -t -iTCP:8744 -sTCP:LISTEN 2>/dev/null | head -n1 || true)"
-"$ROOT/tools/mesh14_up.sh"
-for i in $(seq 1 60); do
-    if lsof -nP -iTCP:8741 -sTCP:LISTEN >/dev/null 2>&1 && \
-       lsof -nP -iTCP:8744 -sTCP:LISTEN >/dev/null 2>&1; then
-        break
-    fi
-    sleep 1
-done
-rank0_pid="$(lsof -nP -t -iTCP:8741 -sTCP:LISTEN 2>/dev/null | head -n1 || true)"
-tail_pid="$(lsof -nP -t -iTCP:8744 -sTCP:LISTEN 2>/dev/null | head -n1 || true)"
-if [ -z "$rank0_pid" ] || [ -z "$tail_pid" ]; then
-    echo "[e2e] mesh ports are not both listening" >&2
-    exit 1
-fi
-if ! ps eww "$rank0_pid" 2>/dev/null | grep -q 'BADAPPLE_ANE_DRAFT=1'; then
-    echo "[e2e] warning: rank 0 ($rank0_pid) was already running without BADAPPLE_ANE_DRAFT=1;" >&2
-    echo "[e2e]          restart it with tools/mesh14_up.sh so the 4B ANE drafter is active" >&2
-fi
+echo "[e2e] ensuring Brain 3 is asleep (lazy 14B lifecycle)"
+"$ROOT/tools/mesh14_up.sh" --down || true
+PRE_RANK0_PID=""
+PRE_TAIL_PID=""
+sleep 1
 
 # ---------------------------------------------------------------------------
-# 3. Record live stack state (pids, meshes, footprint, receipt tips, ledger tip).
+# 3. Record live stack state before the run (Brain 3 must be asleep).
 # ---------------------------------------------------------------------------
-echo "[e2e] capturing stack status..."
+echo "[e2e] capturing pre-run stack status..."
 timeout 90 "$BIN/badapple" tribrain status >"$STATUS_OUT"
 
 # ---------------------------------------------------------------------------
 # 4. Run the end-to-end tri-brain query pair.
 # ---------------------------------------------------------------------------
-echo "[e2e] running tri-brain proof: reflex (no 14B) + hard escalation (14B + 4B drafter)"
+echo "[e2e] running tri-brain proof: reflex (no 14B) + lazy hard escalation (14B serial K=1)"
 echo "[e2e]   reflex prompt: $REFLEX_PROMPT"
 echo "[e2e]   hard prompt:   $HARD_PROMPT"
 echo "[e2e]   max_tokens=$MAX_TOKENS draft_k=$DRAFT_K tau4=$TAU4 tau8=$TAU8"
 start_s=$(date +%s)
 set +e
 timeout 900 env \
-    BADAPPLE_SPEC_DRAFTS="$DRAFT_K" \
     BADAPPLE_TRIBRAIN_MESH_LOG="$MESH_LOG" \
     "$BIN/badapple" tribrain run \
         --reflex-prompt "$REFLEX_PROMPT" \
@@ -183,11 +168,15 @@ run_rc=$?
 set -e
 elapsed=$(( $(date +%s) - start_s ))
 echo "[e2e] tribrain run rc=$run_rc wall_clock=${elapsed}s"
-tail -n 15 "$RUN_ERR" >&2 || true
+tail -n 30 "$RUN_ERR" >&2 || true
 if [ "$run_rc" -ne 0 ]; then
     echo "[e2e] FAIL: tribrain run exited $run_rc" >&2
     exit "$run_rc"
 fi
+
+# Capture post-run state: Brain 3 must have been torn down again.
+echo "[e2e] capturing post-run stack status (Brain 3 must be asleep)..."
+timeout 90 "$BIN/badapple" tribrain status >"$STATUS_POST_OUT"
 
 # ---------------------------------------------------------------------------
 # 5. Verify the sovereign ledger tail written by the run.
@@ -204,11 +193,11 @@ echo "[e2e] badapple cert rc=$cert_rc (pre-existing environment checks may fail;
 # ---------------------------------------------------------------------------
 # 6. Assert the proof conditions and print the final metrics.
 # ---------------------------------------------------------------------------
-python3 - "$RUN_OUT" "$STATUS_OUT" "$VERIFY_OUT" "$CERT_OUT" "$METRICS_OUT" "$elapsed" "$cert_rc" <<'PY'
+python3 - "$RUN_OUT" "$STATUS_OUT" "$STATUS_POST_OUT" "$VERIFY_OUT" "$CERT_OUT" "$METRICS_OUT" "$elapsed" "$cert_rc" <<'PY'
 import json
 import sys
 
-run_path, status_path, verify_path, cert_path, metrics_path, elapsed_s, cert_rc = sys.argv[1:8]
+run_path, status_path, status_post_path, verify_path, cert_path, metrics_path, elapsed_s, cert_rc = sys.argv[1:9]
 elapsed_s = int(elapsed_s)
 cert_rc = int(cert_rc)
 
@@ -216,6 +205,8 @@ with open(run_path) as f:
     run = json.load(f)
 with open(status_path) as f:
     status = json.load(f)
+with open(status_post_path) as f:
+    status_post = json.load(f)
 with open(verify_path) as f:
     verify = json.load(f)
 try:
@@ -240,11 +231,13 @@ mem = run["memory"]
 tips = run["receipt_tips"]
 checks = run["checks"]
 
-# Stack pids from status
+# Stack pids from pre-run status: Brain 2 loaded, Brain 3 completely asleep.
 pids = status.get("pids", {})
 must(bool(pids.get("brain2_8b_gpu")), "Brain 2 8B GPU PID missing in status")
-must(bool(pids.get("brain3_14b_prefix")), "Brain 3 prefix PID missing in status")
-must(bool(pids.get("brain3_14b_tail")), "Brain 3 tail PID missing in status")
+must(not pids.get("brain3_14b_prefix"), "Brain 3 prefix was awake before the run")
+must(not pids.get("brain3_14b_tail"), "Brain 3 tail was awake before the run")
+must(status.get("mesh_prefix", {}).get("ok") is False, "Brain 3 prefix responded before hard route")
+must(status.get("mesh_tail", {}).get("ok") is False, "Brain 3 tail responded before hard route")
 
 # Reflex: simple query must not wake Brain 3 and must be handled by 4B or 8B.
 must(reflex.get("brain3_awake") is False, "reflex woke Brain 3")
@@ -253,21 +246,48 @@ must(reflex_route in ("4b", "8b"), f"reflex route was {reflex_route!r}, expected
 must(reflex.get("brain") in ("brain1_4b_ane", "brain2_8b_gpu"), "reflex ran on unexpected brain")
 must(bool(reflex.get("text", "").strip()), "reflex output is empty")
 must(int(reflex.get("tokens", 0)) >= 2, "reflex output has fewer than 2 tokens")
+reflex_tps = float(reflex.get("decode_tok_per_s", 0.0))
+must(reflex_tps >= 15.0, f"reflex decode {reflex_tps:.4f} tok/s below native 8B floor (~16-23 tok/s)")
+must(float(reflex.get("wall_ms", 1e9)) < 15000.0,
+     f"reflex wall {float(reflex.get('wall_ms', 0.0))/1000.0:.2f}s is still swap-throttled (old 36.48s)")
 
-# Hard: must escalate to 14B split mesh with speculative drafting.
+# Hard: must unload Brain 2 and lazily escalate to the 14B GPU cortex.
 must(hard.get("brain3_awake") is True, "hard query did not wake Brain 3")
 must(hard.get("route", {}).get("route") == "14b", "hard route is not 14b")
-must(hard.get("brain") == "brain3_14b_split", "hard brain is not brain3_14b_split")
+must(hard.get("brain") == "brain3_14b_gpu", "hard brain is not brain3_14b_gpu")
+must(hard.get("topology") == "full", "hard topology is not full GPU 14B")
 hard_text = hard.get("text", "").strip()
 must(len(hard_text) > 0, "hard output is empty")
 words = [w for w in hard_text.replace("\n", " ").split() if any(c.isalpha() for c in w)]
 must(int(hard.get("tokens", 0)) >= 4 and len(words) >= 2, "hard output is not a coherent multi-token response")
+hard_tps = float(hard.get("tok_per_s", 0.0))
+must(hard_tps >= 0.046932137530763494 * 10.0,
+     f"hard {hard_tps:.4f} tok/s is less than 10x the old 0.047 tok/s baseline")
 
-# Speculative decoding metrics.
-must(int(spec.get("cycles", 0)) >= 1, "no 14B speculative cycles were logged")
-must(int(spec.get("tokens_proposed", 0)) > 0, "speculative tokens_proposed is zero")
-must(int(spec.get("local_4b_draft_k", 0)) == 4, "local 4B draft K is not 4")
-must(bool(spec.get("acceptance_rate")), "speculative acceptance_rate missing")
+# Exclusive mode switch + lazy lifecycle receipts.
+lazy = run.get("lazy_lifecycle", {})
+must(lazy.get("mode") == "full", "lazy lifecycle mode is not full")
+must(lazy.get("ane_draft_enabled") is False, "4B ANE drafter was enabled on <=16 GB host")
+must(lazy.get("brain3_asleep_during_reflex") is True, "Brain 3 was not asleep during reflex")
+must(lazy.get("brain3_started_after_reflex") is True, "Brain 3 was not started lazily after reflex")
+must(lazy.get("brain3_stopped_after_hard") is True, "Brain 3 was not torn down after hard query")
+must(lazy.get("brain2_unloaded_before_brain3") is True, "Brain 2 was not unloaded before Brain 3 woke")
+must(lazy.get("final_state_brain3_asleep") is True, "Brain 3 was awake at final state")
+unload = hard.get("brain2_unload", {})
+must(unload.get("method") == "unload_model", "Brain 2 did not use unload_model path")
+must(unload.get("ok") is True, "Brain 2 unload_model failed")
+must(int(unload.get("footprint_before_bytes") or 0) >= 2 * GIB, "Brain 2 footprint before unload is too small")
+must(int(unload.get("footprint_after_bytes") or (1 << 62)) <= 1 * GIB, "Brain 2 footprint did not drop after unload_model")
+must(unload.get("unloaded_before_brain3") is True, "Brain 2 unload not verified before Brain 3")
+
+# Serial K=1 full-GPU path: 4B ANE drafter disabled by default on <=16 GB.
+must(spec.get("mode") == "serial_gpu_only", "hard run is not serial full-GPU mode")
+must(spec.get("topology") == "full", "hard speculative topology is not full")
+must(int(spec.get("serial_k", 0)) == 1, "serial K is not 1")
+must(spec.get("ane_draft_enabled") is False, "4B ANE drafter was enabled")
+must(spec.get("ane_draft_disabled_by_default") is True, "4B ANE drafter not disabled by default on <=16 GB")
+must(int(spec.get("local_4b_draft_k", -1)) == 0, "local 4B draft K is not 0")
+must(int(spec.get("cycles", 0)) == 0, "unexpected speculative cycles in serial full-GPU mode")
 
 # Memory gates.
 must(mem.get("rolling_cortex_pass") is True, "rolling cortex 4 GiB gate failed")
@@ -275,6 +295,15 @@ must(mem.get("total_pass") is True, "total 16 GiB gate failed")
 must(int(mem.get("peak_total_footprint_bytes", 1 << 62)) <= 16 * GIB, "peak footprint exceeds 16 GiB")
 must(int(mem.get("peak_total_rss_bytes", 1 << 62)) <= 16 * GIB, "peak RSS exceeds 16 GiB")
 must(int(mem.get("rolling_cortex_peak_total_bytes", 1 << 62)) <= 4 * GIB, "rolling cortex > 4 GiB")
+must(int(mem.get("swap_delta_bytes", 1 << 62)) <= 1 * GIB, "swap delta exceeds 1 GiB")
+
+# Post-run status: Brain 3 was torn down lazily.
+pids_post = status_post.get("pids", {})
+must(bool(pids_post.get("brain2_8b_gpu")), "Brain 2 daemon disappeared during run")
+must(not pids_post.get("brain3_14b_prefix"), "Brain 3 prefix is still awake after the run")
+must(not pids_post.get("brain3_14b_tail"), "Brain 3 tail is still awake after the run")
+must(status_post.get("mesh_prefix", {}).get("ok") is False, "Brain 3 prefix still responds after the run")
+must(status_post.get("mesh_tail", {}).get("ok") is False, "Brain 3 tail still responds after the run")
 
 # Ledger and cert.
 must(verify.get("ok") is True, "verify-ledger did not pass")
@@ -282,6 +311,9 @@ must(verify.get("tip") == run["ledger"]["tip"], "verify-ledger tip does not matc
 must(run["ledger"].get("appended") == 2, "expected 2 brain_route ledger appends")
 must(checks.get("reflex_avoids_14b") is True, "check reflex_avoids_14b failed")
 must(checks.get("hard_escalated_14b") is True, "check hard_escalated_14b failed")
+must(checks.get("brain2_unloaded_before_brain3") is True, "check brain2_unloaded_before_brain3 failed")
+must(checks.get("brain3_lazy_lifecycle") is True, "check brain3_lazy_lifecycle failed")
+must(checks.get("ane_draft_disabled_by_default") is True, "check ane_draft_disabled_by_default failed")
 must(checks.get("rolling_cortex_under_4gib") is True, "check rolling_cortex_under_4gib failed")
 must(checks.get("total_under_16gb") is True, "check total_under_16gb failed")
 must(checks.get("ledger_chain_tail_ok") is True, "check ledger_chain_tail_ok failed")
@@ -300,6 +332,8 @@ must(tips.get("m3_tip", "").startswith("b9961235c7c8609a"), "M3 receipt tip mism
 metrics = {
     "schema": "badapple.tribrain.e2e.metrics.v1",
     "wall_clock_s": elapsed_s,
+    "topology": run.get("topology"),
+    "lazy_lifecycle": run.get("lazy_lifecycle"),
     "reflex": {
         "brain": reflex["brain"],
         "route": reflex_route,
@@ -307,17 +341,28 @@ metrics = {
         "tokens": reflex["tokens"],
         "wall_ms": reflex["wall_ms"],
         "tok_per_s": reflex["tok_per_s"],
+        "probe_ms": reflex.get("probe_ms"),
+        "generate_ms": reflex.get("generate_ms"),
+        "generate_tok_per_s": reflex.get("generate_tok_per_s"),
+        "decode_tok_per_s": reflex.get("decode_tok_per_s"),
         "text": reflex["text"],
     },
     "hard": {
         "brain": hard["brain"],
         "route": hard["route"]["route"],
         "brain3_awake": hard["brain3_awake"],
+        "topology": hard.get("topology"),
         "tokens": hard["tokens"],
         "wall_ms": hard["wall_ms"],
         "tok_per_s": hard["tok_per_s"],
         "text": hard["text"],
+        "brain2_unload": hard.get("brain2_unload"),
         "speculative": {
+            "mode": spec.get("mode"),
+            "topology": spec.get("topology"),
+            "serial_k": spec.get("serial_k"),
+            "ane_draft_enabled": spec.get("ane_draft_enabled"),
+            "ane_draft_disabled_by_default": spec.get("ane_draft_disabled_by_default"),
             "cycles": spec.get("cycles"),
             "k": spec.get("k", spec.get("local_4b_draft_k")),
             "tokens_proposed": spec.get("tokens_proposed"),
@@ -342,6 +387,7 @@ metrics = {
         "rolling_cortex_pass": mem["rolling_cortex_pass"],
         "swap_used_bytes": mem["swap_used_bytes"],
         "swap_delta_bytes": mem["swap_delta_bytes"],
+        "after_teardown_footprint_total_bytes": mem.get("after_teardown_footprint_total_bytes"),
         "gate_pre": hard.get("gate_pre"),
         "gate_post": hard.get("gate_post"),
     },
@@ -373,18 +419,22 @@ mib = lambda n: f"{int(n) / MIB:.1f} MiB"
 print("")
 print("================ TRI-BRAIN 26B E2E METRICS ================")
 print(f"wall clock: {elapsed_s}s")
+brain3_meta = run.get("brains", {}).get("brain3_14b_gpu", {})
 print(f"Brain 1 (4B ANE resident): pid(s) {pids.get('brain1_4b_ane')} | route probe + local K={spec.get('local_4b_draft_k')} draft tokens")
 print(f"Brain 2 (8B GPU resident): pid(s) {pids.get('brain2_8b_gpu')}")
-print(f"Brain 3 (14B split mesh) : prefix pid(s) {pids.get('brain3_14b_prefix')} @ :8741, tail pid(s) {pids.get('brain3_14b_tail')} @ :8744")
+print(f"Brain 3 (14B {brain3_meta.get('topology', 'full')}) : prefix pid(s) {brain3_meta.get('prefix_pid')} @ :8741, tail pid(s) {brain3_meta.get('tail_pid')} @ :8744")
+print(f"  pre-run Brain 3 asleep: prefix={pids.get('brain3_14b_prefix') or []} tail={pids.get('brain3_14b_tail') or []} | post-run asleep: prefix={pids_post.get('brain3_14b_prefix') or []} tail={pids_post.get('brain3_14b_tail') or []}")
+print(f"  lazy lifecycle: {run.get('lazy_lifecycle')}")
 print("")
 print(f"REFLEX: route={reflex_route} brain={reflex['brain']} brain3_awake={reflex['brain3_awake']}")
 print(f"  text: {reflex['text']!r}")
-print(f"  tokens={reflex['tokens']} wall={float(reflex['wall_ms'])/1000.0:.2f}s tok/s={float(reflex['tok_per_s']):.4f}")
+print(f"  tokens={reflex['tokens']} wall={float(reflex['wall_ms'])/1000.0:.2f}s (probe={float(reflex.get('probe_ms', 0.0))/1000.0:.2f}s generate={float(reflex.get('generate_ms', 0.0))/1000.0:.2f}s) wall_tok/s={float(reflex['tok_per_s']):.4f} native_decode_tok/s={float(reflex.get('decode_tok_per_s', 0.0)):.2f}")
 print("")
-print(f"HARD: route={hard['route']['route']} brain={hard['brain']} brain3_awake={hard['brain3_awake']}")
+print(f"HARD: route={hard['route']['route']} brain={hard['brain']} topology={hard.get('topology')} brain3_awake={hard['brain3_awake']}")
 print(f"  text: {hard_text!r}")
 print(f"  tokens={hard['tokens']} wall={float(hard['wall_ms'])/1000.0:.2f}s tok/s={float(hard['tok_per_s']):.4f}")
-print(f"  speculative: cycles={spec.get('cycles')} K={spec.get('k', spec.get('local_4b_draft_k'))} proposed={spec.get('tokens_proposed')} accepted={spec.get('tokens_accepted')} acceptance_rate={spec.get('acceptance_rate')} lossless={spec.get('lossless')}")
+print(f"  brain2 unload: {hard.get('brain2_unload')}")
+print(f"  serial/spec: mode={spec.get('mode')} serial_k={spec.get('serial_k')} ane_draft_enabled={spec.get('ane_draft_enabled')} cycles={spec.get('cycles')} K={spec.get('local_4b_draft_k')} lossless={spec.get('lossless')}")
 print(f"  local 4B draft tokens={spec.get('local_4b_draft_tokens')} text={spec.get('local_4b_draft_text')!r}")
 print("")
 rss = mem["rss_peak_per_brain_bytes"]

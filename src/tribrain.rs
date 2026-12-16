@@ -128,6 +128,120 @@ fn port_of(host: &str) -> Option<u16> {
     host.rsplit(':').next()?.parse().ok()
 }
 
+fn host_memory_bytes() -> u64 {
+    Command::new("sysctl")
+        .args(["-n", "hw.memsize"])
+        .output()
+        .ok()
+        .and_then(|o| String::from_utf8_lossy(&o.stdout).trim().parse().ok())
+        .unwrap_or(0)
+}
+
+fn is_low_memory_host() -> bool {
+    let mem = host_memory_bytes();
+    mem > 0 && mem <= TOTAL_LIMIT_BYTES
+}
+
+fn mesh_mode() -> String {
+    std::env::var("BADAPPLE_TRIBRAIN_14B_MODE")
+        .or_else(|_| std::env::var("BADAPPLE_MESH14_MODE"))
+        .map(|v| v.trim().to_lowercase())
+        .ok()
+        .filter(|v| v == "full" || v == "split")
+        .unwrap_or_else(|| {
+            if is_low_memory_host() {
+                "full".into()
+            } else {
+                "split".into()
+            }
+        })
+}
+
+fn ane_draft_enabled() -> bool {
+    if let Ok(v) = std::env::var("BADAPPLE_ANE_DRAFT") {
+        return !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "off" | "no");
+    }
+    !is_low_memory_host()
+}
+
+fn mesh_script_path() -> Option<PathBuf> {
+    if let Ok(p) = std::env::var("BADAPPLE_TRIBRAIN_MESH_SCRIPT") {
+        let p = PathBuf::from(p);
+        if p.is_file() {
+            return Some(p);
+        }
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        for anc in exe.ancestors().skip(1).take(5) {
+            let p = anc.join("tools/mesh14_up.sh");
+            if p.is_file() {
+                return Some(p);
+            }
+        }
+    }
+    let p = PathBuf::from("tools/mesh14_up.sh");
+    if p.is_file() {
+        Some(p)
+    } else {
+        None
+    }
+}
+
+fn mesh_start_lazy(mode: &str, draft: bool) -> Result<()> {
+    let script = mesh_script_path().context("locate tools/mesh14_up.sh")?;
+    let spec_drafts = if draft {
+        std::env::var("BADAPPLE_SPEC_DRAFTS").unwrap_or_else(|_| "4".into())
+    } else {
+        "0".into()
+    };
+    let status = Command::new(&script)
+        .current_dir(script.parent().and_then(Path::parent).unwrap_or_else(|| Path::new(".")))
+        .env("BADAPPLE_MESH14_MODE", mode)
+        .env("BADAPPLE_ANE_DRAFT", if draft { "1" } else { "0" })
+        .env("BADAPPLE_SPEC_DRAFTS", spec_drafts)
+        .env("BADAPPLE_SPEC_DEBUG", "1")
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .with_context(|| format!("run {}", script.display()))?;
+    if !status.success() {
+        bail!("mesh14_up.sh exited with {status}");
+    }
+    Ok(())
+}
+
+fn mesh_stop_lazy() -> Result<()> {
+    let script = mesh_script_path().context("locate tools/mesh14_up.sh")?;
+    let status = Command::new(&script)
+        .arg("--down")
+        .current_dir(script.parent().and_then(Path::parent).unwrap_or_else(|| Path::new(".")))
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::inherit())
+        .status()
+        .with_context(|| format!("run {} --down", script.display()))?;
+    if !status.success() {
+        bail!("mesh14_up.sh --down exited with {status}");
+    }
+    let prefix_port = port_of(&mesh_host()).unwrap_or(8741);
+    let tail_port = port_of(&mesh_tail_host()).unwrap_or(8744);
+    for _ in 0..50 {
+        if lsof_port_pid(prefix_port).is_none() && lsof_port_pid(tail_port).is_none() {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+    }
+    Ok(())
+}
+
+fn mesh_ports_listening() -> bool {
+    port_of(&mesh_host())
+        .and_then(lsof_port_pid)
+        .is_some()
+        || port_of(&mesh_tail_host())
+            .and_then(lsof_port_pid)
+            .is_some()
+}
+
 // ---------------------------------------------------------------------------
 // M1/M2/M3 receipt tips
 // ---------------------------------------------------------------------------
@@ -838,7 +952,13 @@ fn compute_route(
 // Brain 2: 8B MLX GPU daemon
 // ---------------------------------------------------------------------------
 
-fn call_8b(prompt: &str, max_tokens: usize, system: &str) -> Result<String> {
+struct Call8bResult {
+    text: String,
+    decode_tps: f64,
+    tokens: usize,
+}
+
+fn call_8b(prompt: &str, max_tokens: usize, system: &str) -> Result<Call8bResult> {
     let params = json!({
         "prompt": prompt,
         "system_prompt": system,
@@ -849,7 +969,11 @@ fn call_8b(prompt: &str, max_tokens: usize, system: &str) -> Result<String> {
     let value = crate::bad_apple_ipc::call_agent("inference", Some(params), max_tokens)
         .context("8B GPU inference via daemon")?;
     if let Some(text) = value.get("text").and_then(Value::as_str) {
-        Ok(text.trim().to_string())
+        Ok(Call8bResult {
+            text: text.trim().to_string(),
+            decode_tps: value.get("decode_tps").and_then(Value::as_f64).unwrap_or(0.0),
+            tokens: value.get("tokens").and_then(Value::as_u64).unwrap_or(0) as usize,
+        })
     } else {
         bail!("8B GPU inference response missing text: {value}");
     }
@@ -1079,18 +1203,17 @@ fn sample_peak(targets: &Targets, baseline_swap: u64, peak: &Arc<Mutex<PeakState
 fn spawn_tracker(
     targets: Targets,
     baseline_swap: u64,
-) -> (Arc<AtomicBool>, Arc<Mutex<PeakState>>, thread::JoinHandle<()>) {
-    let stop = Arc::new(AtomicBool::new(false));
-    let peak = Arc::new(Mutex::new(PeakState::default()));
+    stop: Arc<AtomicBool>,
+    peak: Arc<Mutex<PeakState>>,
+) -> thread::JoinHandle<()> {
     let stop_c = stop.clone();
     let peak_c = peak.clone();
-    let handle = thread::spawn(move || {
+    thread::spawn(move || {
         while !stop_c.load(Ordering::Relaxed) {
             sample_peak(&targets, baseline_swap, &peak_c);
             thread::sleep(Duration::from_millis(100));
         }
-    });
-    (stop, peak, handle)
+    })
 }
 
 fn rolling_gate_measure(targets: &Targets, baseline_swap: u64) -> Value {
@@ -1548,7 +1671,9 @@ fn cmd_reflex(args: &[String]) -> Result<()> {
     );
     let mut reflex_brain = "brain1_4b_ane";
     let reflex_t0 = Instant::now();
+    let probe_t0 = Instant::now();
     let probe = ane.probe(&reflex_prompt, Some(&system))?;
+    let probe_ms = probe_t0.elapsed().as_secs_f64() * 1000.0;
     let reflex_route = compute_route(&probe.logits, 1.0, tau4, tau8, None)?;
     let route_s = reflex_route["route"].as_str().unwrap_or("");
     if route_s == "14b" {
@@ -1557,6 +1682,8 @@ fn cmd_reflex(args: &[String]) -> Result<()> {
             reflex_route["brain1_4b"]["free_energy"]
         );
     }
+    let generate_t0 = Instant::now();
+    let mut native_decode_tps = 0.0f64;
     let (reflex_output, reflex_tokens) = if route_s == "4b" {
         let (text, n) = ane.continue_generate(probe.next_token, max_tokens)?;
         let text = text.trim().to_string();
@@ -1564,10 +1691,12 @@ fn cmd_reflex(args: &[String]) -> Result<()> {
         (text, n)
     } else {
         reflex_brain = "brain2_8b_gpu";
-        let text = call_8b(&reflex_prompt, max_tokens, &system)?;
-        let n = ane.count_tokens(&text).max(1);
-        (text, n)
+        let res = call_8b(&reflex_prompt, max_tokens, &system)?;
+        native_decode_tps = res.decode_tps;
+        let n = ane.count_tokens(&res.text).max(res.tokens).max(1);
+        (res.text, n)
     };
+    let generate_ms = generate_t0.elapsed().as_secs_f64() * 1000.0;
     let reflex_wall_ms = reflex_t0.elapsed().as_secs_f64() * 1000.0;
     return_finish_reflex(
         &mut ane,
@@ -1577,6 +1706,9 @@ fn cmd_reflex(args: &[String]) -> Result<()> {
         reflex_output,
         reflex_tokens,
         reflex_wall_ms,
+        probe_ms,
+        generate_ms,
+        native_decode_tps,
         &hard_prompt,
         &system,
         tau4,
@@ -1594,6 +1726,9 @@ fn return_finish_reflex(
     reflex_output: String,
     reflex_tokens: usize,
     reflex_wall_ms: f64,
+    probe_ms: f64,
+    generate_ms: f64,
+    native_decode_tps: f64,
     hard_prompt: &str,
     system: &str,
     tau4: f64,
@@ -1608,8 +1743,18 @@ fn return_finish_reflex(
     } else {
         0.0
     };
+    let generate_tps = if generate_ms > 0.0 {
+        reflex_tokens as f64 / (generate_ms / 1000.0)
+    } else {
+        0.0
+    };
+    let decode_tps = if native_decode_tps > 0.0 {
+        native_decode_tps
+    } else {
+        generate_tps
+    };
     eprintln!(
-        "[tribrain] reflex route={route_s} brain={reflex_brain} tokens={reflex_tokens} wall_ms={reflex_wall_ms:.1} output={:?}",
+        "[tribrain] reflex route={route_s} brain={reflex_brain} tokens={reflex_tokens} wall_ms={reflex_wall_ms:.1} probe_ms={probe_ms:.1} generate_ms={generate_ms:.1} wall_tps={reflex_tps:.2} generate_tps={generate_tps:.2} decode_tps={decode_tps:.2} output={:?}",
         reflex_output
     );
     let probe_h = ane.probe(hard_prompt, Some(system))?;
@@ -1644,6 +1789,10 @@ fn return_finish_reflex(
         "reflex_tokens": reflex_tokens,
         "reflex_wall_ms": reflex_wall_ms,
         "reflex_tps": reflex_tps,
+        "reflex_probe_ms": probe_ms,
+        "reflex_generate_ms": generate_ms,
+        "reflex_generate_tps": generate_tps,
+        "reflex_decode_tps": decode_tps,
         "hard_route": hard_route,
         "hard_route_s": hard_route_s,
         "local_draft_tokens": local_draft_tokens,
@@ -1682,22 +1831,21 @@ fn cmd_run(args: &[String]) -> Result<()> {
         .unwrap_or_else(|_| DEFAULT_SYSTEM_PROMPT.to_string());
 
     eprintln!("[tribrain] resolving targets and receipts...");
-    let targets = resolve_targets();
+    let mode = mesh_mode();
+    let ane_draft = ane_draft_enabled();
+    let mut targets = resolve_targets();
     if targets.brain2.is_empty() {
         bail!("Brain 2 (8B GPU daemon) is not running (no PID on socket)");
     }
-    if targets.brain3_prefix.is_empty() || targets.brain3_tail.is_empty() {
-        bail!(
-            "Brain 3 (14B split mesh) is not running (prefix={:?}, tail={:?})",
-            targets.brain3_prefix,
-            targets.brain3_tail
-        );
+    let brain3_awake_at_start = !targets.brain3_prefix.is_empty() || !targets.brain3_tail.is_empty();
+    if brain3_awake_at_start {
+        eprintln!("[tribrain] Brain 3 awake before reflex; stopping it for lazy lifecycle...");
+        mesh_stop_lazy().context("stop pre-existing Brain 3")?;
+        targets = resolve_targets();
     }
-    let prefix_ping = ping_rank_or_busy(&mesh_host(), "14B GPU prefix", 0)?;
-    let tail_ping = ping_rank_or_busy(&mesh_tail_host(), "14B ANE tail", 1)?;
     eprintln!(
-        "[tribrain] mesh up: prefix rank {} layers {:?}..{:?}, tail rank {} layers {:?}..{:?}",
-        prefix_ping.0, prefix_ping.1, prefix_ping.2, tail_ping.0, tail_ping.1, tail_ping.2
+        "[tribrain] lazy lifecycle: mode={mode} ane_draft={ane_draft} low_mem_host={} brain3_asleep_during_reflex=true",
+        is_low_memory_host()
     );
     let tips = receipt_tips();
     let mut baseline_swap = swap_used_bytes();
@@ -1708,7 +1856,9 @@ fn cmd_run(args: &[String]) -> Result<()> {
         thread::sleep(Duration::from_millis(100));
         baseline_swap = swap_used_bytes();
     }
-    let (stop, peak, tracker) = spawn_tracker(targets.clone(), baseline_swap);
+    let peak = Arc::new(Mutex::new(PeakState::default()));
+    let stop1 = Arc::new(AtomicBool::new(false));
+    let tracker1 = spawn_tracker(targets.clone(), baseline_swap, stop1.clone(), peak.clone());
 
     // Run Brain 1 (route probes + reflex) in a short-lived child process.
     // e5rt keeps ~400 MB of ANE memory mapped until process exit, so the helper
@@ -1747,6 +1897,10 @@ fn cmd_run(args: &[String]) -> Result<()> {
     let reflex_tokens = h["reflex_tokens"].as_u64().unwrap_or(0) as usize;
     let reflex_wall_ms = h["reflex_wall_ms"].as_f64().unwrap_or(0.0);
     let reflex_tps = h["reflex_tps"].as_f64().unwrap_or(0.0);
+    let reflex_probe_ms = h["reflex_probe_ms"].as_f64().unwrap_or(0.0);
+    let reflex_generate_ms = h["reflex_generate_ms"].as_f64().unwrap_or(0.0);
+    let reflex_generate_tps = h["reflex_generate_tps"].as_f64().unwrap_or(0.0);
+    let reflex_decode_tps = h["reflex_decode_tps"].as_f64().unwrap_or(0.0);
     let hard_route = h["hard_route"].clone();
     let hard_route_s = h["hard_route_s"].as_str().unwrap_or("").to_string();
     let local_draft_tokens: Vec<u32> = h["local_draft_tokens"]
@@ -1777,6 +1931,10 @@ fn cmd_run(args: &[String]) -> Result<()> {
         "tokens": reflex_tokens,
         "wall_ms": fmt_f(reflex_wall_ms),
         "tok_per_s": fmt_f(reflex_tps),
+        "probe_ms": fmt_f(reflex_probe_ms),
+        "generate_ms": fmt_f(reflex_generate_ms),
+        "generate_tok_per_s": fmt_f(reflex_generate_tps),
+        "decode_tok_per_s": fmt_f(reflex_decode_tps),
         "output_sha256": sha256_hex(reflex_output.as_bytes()),
         "speculative": Value::Null,
         "memory": reflex_mem,
@@ -1794,32 +1952,124 @@ fn cmd_run(args: &[String]) -> Result<()> {
         .map(String::from)
         .unwrap_or_else(|| last_ledger_hash(&ledger_path()).unwrap_or_else(|_| "disabled".into()));
 
-    // Release the 8B daemon's Metal buffer cache after the reflex turn so the
-    // rolling cortex gate starts from the smallest honest resident footprint.
-    let flush_t0 = Instant::now();
-    match crate::bad_apple_ipc::call_agent("flush_vram", None, 1) {
-        Ok(_) => eprintln!(
-            "[tribrain] Brain 2 VRAM cache flushed in {:.1}s",
-            flush_t0.elapsed().as_secs_f64()
+    // Stop the reflex peak tracker before the exclusive mode switch.
+    stop1.store(true, Ordering::Relaxed);
+    let _ = tracker1.join();
+
+    // Exclusive mode switch: evict Brain 2's 8B weights completely (not just
+    // the Metal buffer cache) before Brain 3 is started, so the 14B cortex
+    // never shares the 16 GB envelope with the 4.5 GB 8B daemon.
+    let b2_before = targets.brain2.first().and_then(|p| footprint_bytes(*p));
+    let unload_t0 = Instant::now();
+    let unload_result = crate::bad_apple_ipc::call_agent("unload_model", None, 1);
+    let unload_elapsed_ms = unload_t0.elapsed().as_secs_f64() * 1000.0;
+    let unload_ok = unload_result.is_ok();
+    match &unload_result {
+        Ok(v) => eprintln!(
+            "[tribrain] Brain 2 unload_model complete in {:.1}ms: {v}",
+            unload_elapsed_ms
         ),
-        Err(e) => eprintln!("[tribrain] Brain 2 flush_vram skipped: {e}"),
+        Err(e) => eprintln!("[tribrain] Brain 2 unload_model failed: {e}"),
+    }
+    let mut b2_after = targets.brain2.first().and_then(|p| footprint_bytes(*p));
+    for _ in 0..20 {
+        if b2_after.map(|v| v < 2 * GIB).unwrap_or(true) {
+            break;
+        }
+        thread::sleep(Duration::from_millis(100));
+        b2_after = targets.brain2.first().and_then(|p| footprint_bytes(*p));
+    }
+    let brain2_unloaded_before_brain3 = unload_ok && b2_after.map(|v| v < 2 * GIB).unwrap_or(false);
+    eprintln!(
+        "[tribrain] Brain 2 footprint before={:?} after={:?} unloaded_before_brain3={}",
+        b2_before, b2_after, brain2_unloaded_before_brain3
+    );
+    let brain2_unload_json = json!({
+        "method": "unload_model",
+        "ok": unload_ok,
+        "elapsed_ms": fmt_f(unload_elapsed_ms),
+        "footprint_before_bytes": b2_before,
+        "footprint_after_bytes": b2_after,
+        "unloaded_before_brain3": brain2_unloaded_before_brain3,
+    });
+    if !unload_ok {
+        bail!("Brain 2 unload_model failed: {}", unload_result.err().map(|e| e.to_string()).unwrap_or_default());
+    }
+
+    let hard_brain = if mode == "full" {
+        "brain3_14b_gpu"
+    } else {
+        "brain3_14b_split"
+    };
+    eprintln!(
+        "[tribrain] starting Brain 3 lazily after reflex (mode={mode}, brain={hard_brain}, ane_draft={ane_draft})..."
+    );
+    if let Err(e) = mesh_start_lazy(&mode, ane_draft) {
+        let _ = mesh_stop_lazy();
+        return Err(e).context("start Brain 3 lazy mesh");
+    }
+    targets = resolve_targets();
+    let prefix_ping = match ping_rank_or_busy(&mesh_host(), "14B GPU rank", 0) {
+        Ok(v) => v,
+        Err(e) => {
+            let _ = mesh_stop_lazy();
+            return Err(e).context("ping Brain 3 GPU rank");
+        }
+    };
+    if mode == "split" {
+        match ping_rank_or_busy(&mesh_tail_host(), "14B ANE tail", 1) {
+            Ok(tail_ping) => eprintln!(
+                "[tribrain] mesh up: prefix rank {} layers {:?}..{:?}, tail rank {} layers {:?}..{:?}",
+                prefix_ping.0, prefix_ping.1, prefix_ping.2, tail_ping.0, tail_ping.1, tail_ping.2
+            ),
+            Err(e) => {
+                let _ = mesh_stop_lazy();
+                return Err(e).context("ping Brain 3 ANE tail");
+            }
+        }
+    } else {
+        eprintln!(
+            "[tribrain] full GPU 14B rank up: rank {} layers {:?}..{:?}",
+            prefix_ping.0, prefix_ping.1, prefix_ping.2
+        );
     }
     let log_path = mesh_log_path();
     let log_offset = file_offset(&log_path);
-    eprintln!("[tribrain] preloading Brain 3 4B ANE drafter on rank 0...");
-    let preload_t0 = Instant::now();
-    crate::mesh_brain::preload_drafter(&mesh_host())
-        .context("preload 4B ANE drafter on 14B rank 0")?;
-    eprintln!(
-        "[tribrain] Brain 3 drafter ready in {:.1}s",
-        preload_t0.elapsed().as_secs_f64()
-    );
+    if ane_draft && mode == "split" {
+        eprintln!("[tribrain] preloading Brain 3 4B ANE drafter on rank 0...");
+        let preload_t0 = Instant::now();
+        if let Err(e) = crate::mesh_brain::preload_drafter(&mesh_host()) {
+            let _ = mesh_stop_lazy();
+            return Err(e).context("preload 4B ANE drafter on 14B rank 0");
+        }
+        eprintln!(
+            "[tribrain] Brain 3 drafter ready in {:.1}s",
+            preload_t0.elapsed().as_secs_f64()
+        );
+    } else {
+        eprintln!("[tribrain] 4B ANE drafter disabled (mode={mode}, ane_draft={ane_draft}); serial K=1 path");
+    }
+    let cortex_rss_before_flush = rss_map(&targets.cortex());
+    let cortex_fp_before_flush: Vec<(u32, Option<u64>)> = targets
+        .cortex()
+        .iter()
+        .map(|p| (*p, footprint_bytes(*p)))
+        .collect();
     if let Err(e) = crate::mesh_brain::flush_cache(&mesh_host()) {
         eprintln!("[tribrain] rank 0 cache flush skipped: {e}");
     }
+    let cortex_rss_after_flush = rss_map(&targets.cortex());
+    let cortex_fp_after_flush: Vec<(u32, Option<u64>)> = targets
+        .cortex()
+        .iter()
+        .map(|p| (*p, footprint_bytes(*p)))
+        .collect();
+    eprintln!(
+        "[tribrain] cortex memory around cache flush: rss_before={cortex_rss_before_flush:?} rss_after={cortex_rss_after_flush:?} fp_before={cortex_fp_before_flush:?} fp_after={cortex_fp_after_flush:?}"
+    );
     // The M3 rolling-cortex gate measures swap growth caused by the escalation
-    // itself. Capture its baseline after Brain 1/2 are seated and the drafter
-    // is preloaded, immediately before Brain 3 is woken.
+    // itself. Capture its baseline after Brain 1 is seated, Brain 2 is unloaded
+    // and Brain 3 is started, immediately before the hard query is woken.
     let mut rolling_baseline_swap = swap_used_bytes();
     for _ in 0..5 {
         if rolling_baseline_swap > 0 {
@@ -1835,13 +2085,18 @@ fn cmd_run(args: &[String]) -> Result<()> {
         g.max_rolling_swap_delta = 0;
         g.peak_rolling_total = 0;
     }
+    let stop2 = Arc::new(AtomicBool::new(false));
+    let tracker2 = spawn_tracker(targets.clone(), baseline_swap, stop2.clone(), peak.clone());
     let pre_gate = rolling_gate_measure(&targets, rolling_baseline_swap);
     if !pre_gate["pass"].as_bool().unwrap_or(false) {
+        stop2.store(true, Ordering::Relaxed);
+        let _ = tracker2.join();
+        let _ = mesh_stop_lazy();
         let fail_data = json!({
             "schema": "badapple.tribrain.brain_route.v1",
             "phase": "hard_pre_gate_fail",
             "route": "14b",
-            "brain": "brain3_14b_split",
+            "brain": hard_brain,
             "brain3_awake": false,
             "gate": pre_gate,
             "receipt_tips": tips,
@@ -1852,14 +2107,25 @@ fn cmd_run(args: &[String]) -> Result<()> {
         bail!("M3 rolling cortex gate FAIL before wake: {}", pre_gate);
     }
     eprintln!(
-        "[tribrain] waking Brain 3 (14B split mesh, 4B ANE drafter, K={draft_k})..."
+        "[tribrain] waking Brain 3 ({hard_brain}, mode={mode}, ane_draft={ane_draft}, K={})...",
+        if ane_draft { draft_k } else { 1 }
     );
     let hard_t0 = Instant::now();
-    let hard_output = crate::mesh_brain::ask(&mesh_host(), &hard_prompt, max_tokens)
-        .context("14B split mesh inference")?;
+    let hard_output = match crate::mesh_brain::ask(&mesh_host(), &hard_prompt, max_tokens) {
+        Ok(v) => v,
+        Err(e) => {
+            stop2.store(true, Ordering::Relaxed);
+            let _ = tracker2.join();
+            let _ = mesh_stop_lazy();
+            return Err(e).context("14B inference");
+        }
+    };
     let hard_wall_ms = hard_t0.elapsed().as_secs_f64() * 1000.0;
     let hard_output = hard_output.trim().to_string();
     if hard_output.is_empty() {
+        stop2.store(true, Ordering::Relaxed);
+        let _ = tracker2.join();
+        let _ = mesh_stop_lazy();
         bail!("hard query produced empty output");
     }
     let hard_tokens = {
@@ -1879,24 +2145,37 @@ fn cmd_run(args: &[String]) -> Result<()> {
     // Stop the peak tracker immediately after the cortex query. Tokenizer
     // reload and `footprint` probes are measurement work, not cortex memory.
     sample_peak(&targets, baseline_swap, &peak);
-    stop.store(true, Ordering::Relaxed);
-    let _ = tracker.join();
+    stop2.store(true, Ordering::Relaxed);
+    let _ = tracker2.join();
     let final_peak = peak.lock().unwrap().clone();
+    let (awake_fp, awake_fp_total) = footprint_groups(&targets);
+    let brain3_prefix_pid = targets.brain3_prefix.first().copied();
+    let brain3_tail_pid = targets.brain3_tail.first().copied();
     let new_log = read_log_from(&log_path, log_offset);
     let mut spec = parse_spec_cycles(&new_log);
+    spec["mode"] = json!(if mode == "full" { "serial_gpu_only" } else { "serial_split" });
+    spec["topology"] = json!(mode);
+    spec["serial_k"] = json!(1);
+    spec["ane_draft_enabled"] = json!(ane_draft);
+    spec["ane_draft_disabled_by_default"] = json!(!ane_draft && is_low_memory_host());
     spec["local_4b_draft_tokens"] = json!(local_draft_tokens);
     spec["local_4b_draft_text"] = json!(local_draft_text);
-    spec["local_4b_draft_k"] = json!(draft_k);
+    spec["local_4b_draft_k"] = json!(if ane_draft { draft_k } else { 0 });
     spec["mesh_log"] = json!(log_path.to_string_lossy());
     spec["mesh_log_bytes"] = json!(new_log.len());
     eprintln!(
-        "[tribrain] hard route={hard_route_s} tokens={hard_tokens} wall_ms={hard_wall_ms:.1} spec_cycles={} accept_rate={} output={:?}",
+        "[tribrain] hard route={hard_route_s} brain={hard_brain} mode={mode} tokens={hard_tokens} wall_ms={hard_wall_ms:.1} spec_cycles={} accept_rate={} drafter_enabled={ane_draft} output={:?}",
         spec["cycles"], spec["acceptance_rate"], hard_output
     );
     sample_peak(&targets, baseline_swap, &peak);
     let pre_hard_peak = peak.lock().unwrap().clone();
-    let (hard_mem, hard_fp_total) =
-        memory_event(&targets, &pre_hard_peak, baseline_swap, &post_gate, None);
+    let (hard_mem, hard_fp_total) = memory_event(
+        &targets,
+        &pre_hard_peak,
+        baseline_swap,
+        &post_gate,
+        Some((awake_fp.clone(), awake_fp_total)),
+    );
     let post_pass = post_gate["pass"].as_bool().unwrap_or(false);
     let hard_event = json!({
         "schema": "badapple.tribrain.brain_route.v1",
@@ -1904,8 +2183,11 @@ fn cmd_run(args: &[String]) -> Result<()> {
         "prompt_sha256": sha256_hex(hard_prompt.as_bytes()),
         "prompt_chars": hard_prompt.len(),
         "route": hard_route_s,
-        "brain": "brain3_14b_split",
+        "brain": hard_brain,
         "brain3_awake": true,
+        "topology": mode,
+        "ane_draft_enabled": ane_draft,
+        "brain2_unload": brain2_unload_json,
         "route_decision": route_summary(&hard_route),
         "tokens": hard_tokens,
         "wall_ms": fmt_f(hard_wall_ms),
@@ -1929,13 +2211,36 @@ fn cmd_run(args: &[String]) -> Result<()> {
         .and_then(Value::as_str)
         .map(String::from)
         .unwrap_or_else(|| last_ledger_hash(&ledger_path()).unwrap_or_else(|_| "disabled".into()));
+    // Capture the live gate before the lazy teardown frees the cortex.
+    let final_gate = rolling_gate_measure(&targets, rolling_baseline_swap);
+    let final_fp = awake_fp.clone();
+    let final_fp_total = awake_fp_total;
+    if let Err(e) = mesh_stop_lazy() {
+        eprintln!("[tribrain] Brain 3 lazy teardown warning: {e}");
+    }
+    let brain3_stopped = !mesh_ports_listening();
+    eprintln!("[tribrain] Brain 3 lazy teardown complete (ports_stopped={brain3_stopped})");
+    let mut asleep_targets = targets.clone();
+    asleep_targets.brain3_prefix.clear();
+    asleep_targets.brain3_tail.clear();
+    let (_, asleep_fp_total) = footprint_groups(&asleep_targets);
+    let lazy_lifecycle = json!({
+        "mode": mode,
+        "low_memory_host": is_low_memory_host(),
+        "host_mem_bytes": host_memory_bytes(),
+        "ane_draft_enabled": ane_draft,
+        "brain3_awake_at_start": brain3_awake_at_start,
+        "brain3_asleep_during_reflex": true,
+        "brain3_started_after_reflex": true,
+        "brain3_stopped_after_hard": brain3_stopped,
+        "brain2_unloaded_before_brain3": brain2_unloaded_before_brain3,
+        "final_state_brain3_asleep": !mesh_ports_listening(),
+    });
     if !post_pass {
         bail!("M3 rolling cortex gate FAIL after query: {}", post_gate);
     }
 
     // ---------------- Final watermark + fail-closed total check ----------------
-    let final_gate = rolling_gate_measure(&targets, rolling_baseline_swap);
-    let (final_fp, final_fp_total) = footprint_groups(&targets);
     let swap_now = swap_used_bytes();
     let final_rss = final_gate["rss_bytes"].as_u64().unwrap_or(0);
     let final_rolling_delta = swap_now.saturating_sub(rolling_baseline_swap);
@@ -1992,6 +2297,8 @@ fn cmd_run(args: &[String]) -> Result<()> {
     let out = json!({
         "schema": "badapple.tribrain.e2e.v1",
         "ts": Utc::now().to_rfc3339(),
+        "topology": mode,
+        "lazy_lifecycle": lazy_lifecycle,
         "route_engine": {
             "name": "tribrain route",
             "free_energy": "predictive entropy over Brain-1 4B logits (q=none, token=none)",
@@ -2014,14 +2321,25 @@ fn cmd_run(args: &[String]) -> Result<()> {
                 "socket": crate::bad_apple_ipc::socket_path().to_string_lossy(),
                 "pid": targets.brain2.first().copied(),
             },
-            "brain3_14b_split": {
-                "role": "split escalation cortex: GPU layers 0-19 + ANE layers 20-39",
+            "brain3_14b_gpu": {
+                "role": if mode == "full" {
+                    "full 4-bit Qwen3-14B escalation cortex on Metal GPU"
+                } else {
+                    "split escalation cortex: GPU layers 0-19 + ANE layers 20-39"
+                },
+                "mode": mode,
+                "topology": mode,
                 "prefix": mesh_host(),
-                "tail": mesh_tail_host(),
-                "prefix_pid": targets.brain3_prefix.first().copied(),
-                "tail_pid": targets.brain3_tail.first().copied(),
-                "drafter": "Brain 1 4B ANE via BadAppleANEDrafter + vstep batched verification",
-                "spec_drafts_k": draft_k,
+                "tail": if mode == "split" { json!(mesh_tail_host()) } else { Value::Null },
+                "prefix_pid": brain3_prefix_pid,
+                "tail_pid": brain3_tail_pid,
+                "ane_draft_enabled": ane_draft,
+                "drafter": if ane_draft && mode == "split" {
+                    "Brain 1 4B ANE via BadAppleANEDrafter + vstep batched verification"
+                } else {
+                    "disabled; serial K=1 (no 4B ANE drafter)"
+                },
+                "spec_drafts_k": if ane_draft { draft_k } else { 0 },
             },
         },
         "reflex": {
@@ -2033,18 +2351,25 @@ fn cmd_run(args: &[String]) -> Result<()> {
             "tokens": reflex_tokens,
             "wall_ms": reflex_wall_ms,
             "tok_per_s": reflex_tps,
+            "probe_ms": reflex_probe_ms,
+            "generate_ms": reflex_generate_ms,
+            "generate_tok_per_s": reflex_generate_tps,
+            "decode_tok_per_s": reflex_decode_tps,
             "ledger_tip": reflex_ledger_tip,
         },
         "hard": {
             "prompt_sha256": sha256_hex(hard_prompt.as_bytes()),
             "text": hard_output,
             "route": hard_route,
-            "brain": "brain3_14b_split",
+            "brain": hard_brain,
             "brain3_awake": true,
+            "topology": mode,
             "tokens": hard_tokens,
             "wall_ms": hard_wall_ms,
             "tok_per_s": hard_tps,
             "speculative": spec,
+            "brain2_unload": brain2_unload_json,
+            "lazy_lifecycle": lazy_lifecycle,
             "gate_pre": pre_gate,
             "gate_post": post_gate,
             "ledger_tip": hard_ledger_tip,
@@ -2058,6 +2383,9 @@ fn cmd_run(args: &[String]) -> Result<()> {
             "reflex_footprint_total_bytes": reflex_fp_total,
             "hard_footprint_total_bytes": hard_fp_total,
             "final_footprint_total_bytes": final_fp_total,
+            "after_teardown_footprint_total_bytes": asleep_fp_total,
+            "brain2_unload": brain2_unload_json,
+            "lazy_lifecycle": lazy_lifecycle,
             "swap_used_bytes": final_mem["swap_used_bytes"],
             "swap_delta_bytes": final_mem["swap_delta_bytes"],
             "baseline_swap_bytes": baseline_swap,
@@ -2081,6 +2409,10 @@ fn cmd_run(args: &[String]) -> Result<()> {
             "hard_escalated_14b": hard_route_s == "14b",
             "reflex_output_nonempty": !reflex_output.is_empty(),
             "hard_output_nonempty": !hard_output.is_empty(),
+            "brain2_unloaded_before_brain3": brain2_unloaded_before_brain3,
+            "brain3_lazy_lifecycle": brain3_stopped && !mesh_ports_listening(),
+            "ane_draft_enabled": ane_draft,
+            "ane_draft_disabled_by_default": !ane_draft && is_low_memory_host(),
             "rolling_cortex_under_4gib": rolling_pass,
             "total_under_16gb": total_pass,
             "ledger_chain_tail_ok": verify_ledger_tail(&ledger_path(), 2).is_ok() || !use_ledger,
