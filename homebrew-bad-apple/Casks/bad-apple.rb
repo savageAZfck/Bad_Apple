@@ -79,9 +79,12 @@ cask "bad-apple" do
     quarantine flag during install, but if you see a warning, run:
       xattr -dr com.apple.quarantine "/Applications/Bad Apple.app"
 
-    The system daemons are installed during this cask. The main GPU brain
-    (Qwen3-8B-4bit by default) is downloaded on first use only if you allow
-    downloads in the menu bar or set BADAPPLE_ALLOW_DOWNLOADS=1. For an
-    air-gap install, seed the model cache before the first query.
+    The system daemons, Piper neural voice runtime, and all Tri-Brain
+    weights are installed during this cask. The three brains are:
+      Brain 1: Qwen3-4B on the Neural Engine (reflex + drafter)
+      Brain 2: Qwen3-8B on the GPU (everyday reasoning)
+      Brain 3: Qwen3-14B split across GPU + Neural Engine (hard reasoning)
+    The installer downloads the split weight parts from this release and
+    verifies their SHA-256 checksums. No first-use model download is needed.
   EOS
 end

@@ -97,9 +97,13 @@ CONFIG_FILES=(
 
 fail() { printf 'error: %s\n' "$*" >&2; exit 1; }
 [[ "${VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$ ]] || fail "invalid package version: ${VERSION}"
-for output in "${PKG_DIR}" "${ZIP_PATH}" "${COMPAT_DIR}" "${COMPAT_ZIP}" "${CHECKSUMS}"; do
+for output in "${PKG_DIR}" "${ZIP_PATH}" "${COMPAT_DIR}" "${COMPAT_ZIP}" "${CHECKSUMS}" \
+              "${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256"; do
     [[ ! -e "${output}" && ! -L "${output}" ]] || fail "refusing to replace existing release artifact: ${output}"
 done
+if compgen -G "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-*.tar.*" >/dev/null; then
+    fail "refusing to replace existing weight archive parts"
+fi
 
 if [[ "${BADAPPLE_SKIP_BUILD:-0}" != 1 ]]; then
     echo "Building release binaries..."
@@ -124,9 +128,19 @@ if [[ "${BADAPPLE_SKIP_BUILD:-0}" != 1 ]]; then
         if [[ -z "${COYOTE_DIR}" ]]; then
             COYOTE_DIR="$(sed -n 's|^coyote = { path = "\(.*\)" }.*|\1|p' "${REPO_ROOT}/Cargo.toml" | head -1)"
         fi
-        if [[ -f "${COYOTE_DIR}/Cargo.toml" ]]; then
+        if [[ -n "${BADAPPLE_ANE_BRIDGE_DYLIB:-}" && -s "${BADAPPLE_ANE_BRIDGE_DYLIB}" ]]; then
+            install -m 755 "${BADAPPLE_ANE_BRIDGE_DYLIB}" "${BUILD_DIR}/libBadAppleANEBridge.dylib"
+        elif [[ -f "${COYOTE_DIR}/Cargo.toml" ]]; then
             cargo build --release --manifest-path "${COYOTE_DIR}/Cargo.toml" --lib
             install -m 755 "${COYOTE_DIR}/target/release/libcoyote.dylib"             "${BUILD_DIR}/libBadAppleANEBridge.dylib"
+        fi
+        if [[ ! -s "${BUILD_DIR}/libBadAppleANEBridge.dylib" ]]; then
+            for cand in "${BADAPPLE_ANE_BRIDGE_DYLIB:-}" "$HOME/mil_spec/target/release/libBadAppleANEBridge.dylib"; do
+                if [[ -n "${cand}" && -s "${cand}" ]]; then
+                    install -m 755 "${cand}" "${BUILD_DIR}/libBadAppleANEBridge.dylib"
+                    break
+                fi
+            done
         fi
     fi
 
@@ -143,7 +157,7 @@ done
 for rel in "${LIBS[@]}" mlx.metallib; do
     [[ -s "${BUILD_DIR}/${rel}" ]] || fail "required runtime library missing: ${rel}"
 done
-for rel in "${BRIDGE_FILES[@]}" "${DESKTOP_FILES[@]}" "${CONFIG_FILES[@]}" src/platform/apple_desktop/first_run_preflight.sh demo_walkthrough.sh MESH_BRAIN.md tokenizer.json; do
+for rel in "${BRIDGE_FILES[@]}" "${DESKTOP_FILES[@]}" "${CONFIG_FILES[@]}" src/platform/apple_desktop/first_run_preflight.sh demo_walkthrough.sh MESH_BRAIN.md tokenizer.json tools/mesh14_up.sh; do
     [[ -s "${REPO_ROOT}/${rel}" ]] || fail "required package file missing: ${rel}"
 done
 APP_SOURCE="${BUILD_DIR}/Bad Apple.app"
@@ -213,6 +227,17 @@ install -m 644 "${REPO_ROOT}/MESH_BRAIN.md" "${PKG_DIR}/bad_apple/MESH_BRAIN.md"
 # `badapple index` / `badapple recall` share the gatekeeper's vector space.
 install -m 644 "${REPO_ROOT}/tokenizer.json" "${PKG_DIR}/bad_apple/tokenizer.json"
 
+# Ship the 14B split-mesh launcher so users can start the escalation cortex.
+install -d "${PKG_DIR}/bad_apple/tools"
+install -m 755 "${REPO_ROOT}/tools/mesh14_up.sh" "${PKG_DIR}/bad_apple/tools/mesh14_up.sh"
+
+# Self-contained Piper neural voice runtime. The voice model itself ships in
+# Bad Apple.app/Contents/Resources/voices; this removes the install-time
+# Python/uv/network provisioning so speech is never demoted to the robotic
+# AVSpeech fallback.
+echo "Building bundled Piper neural voice runtime..."
+"${REPO_ROOT}/src/platform/apple_desktop/package_piper_runtime.sh" "${PKG_DIR}/bad_apple/runtime/piper"
+
 # Bundle the web dashboard assets so the packaged runtime can serve /control.
 if [[ -d "${REPO_ROOT}/web" ]]; then
     mkdir -p "${PKG_DIR}/bad_apple/web"
@@ -243,6 +268,10 @@ What the installer does:
 - Copies Bad Apple.app into /Applications.
 - Strips the Gatekeeper quarantine flag.
 - Installs the native system daemons (no Python venv required).
+- Installs the bundled Tri-Brain weights: 4B ANE, 8B GPU, split 14B
+  (GPU prefix + ANE tail).
+- Installs the bundled Piper neural voice runtime (en_US-amy-medium) so
+  speech is natural, not the robotic system voice.
 - Tunes the KV cache and memory governor to your Mac's RAM.
 - Starts the menu bar.
 - Starts the local web Control Center at http://127.0.0.1:8787/control.
@@ -250,14 +279,13 @@ What the installer does:
 Requirements:
 - macOS 26.0 or later
 - Apple Silicon (M1 or newer)
-- 8 GB of unified memory minimum, 16 GB recommended. The 7B model uses about
-  4 GB at peak.
-- 40 GB of free disk space for the OS, model cache, and swap. The 7B model
-  weights are about 4-6 GB on disk once cached.
+- 8 GB of unified memory minimum, 16 GB recommended for the Tri-Brain stack.
+- 45 GB of free disk space for the OS, bundled weights, and swap.
 
-Model downloads (~4-6 GB for the default model) require explicit permission
-through the menu bar or BADAPPLE_ALLOW_DOWNLOADS=1. Cached weights are reused.
-For an air-gap install, obtain and transfer the model cache before disconnecting.
+All three brains' weights ship with the release. The installer downloads
+and verifies the split weight archive parts from the same GitHub release
+(about 20 GB) and installs them automatically. For an offline install, set
+BADAPPLE_WEIGHTS_LOCAL_DIR to a directory holding the weight parts.
 
 To update later, use Bad Apple > Check for Updates in the menu bar.
 EOF
@@ -328,6 +356,11 @@ cp -R "${REPO_ROOT}/." "${RUNTIME}/"
 chown -R root:wheel "${RUNTIME}"
 xattr -dr com.apple.quarantine "${RUNTIME}" 2>/dev/null || true
 REPO_ROOT="${RUNTIME}"
+# Install the bundled Tri-Brain weights into the console user's caches and
+# this runtime (4B ANE, 8B GPU, 14B GPU prefix + ANE tail).
+if [[ -f "${SCRIPT_DIR}/install_release_weights.sh" ]]; then
+    bash "${SCRIPT_DIR}/install_release_weights.sh" "${VERSION}" "${CONSOLE_HOME}" "${REPO_ROOT}"
+fi
 BACKUP="$(mktemp -d "${RUNTIME_BASE}/backups/${VERSION}.XXXXXX")"
 APP_TARGET="/Applications/Bad Apple.app"
 APP_REPLACED=0
@@ -411,6 +444,14 @@ fi
 if [[ -n "$(find "${PKG_DIR}/bad_apple/src" -type f ! -name '*.sh' ! -name '*.plist' -print -quit)" ]]; then
     fail "unexpected file in public runtime src directory"
 fi
+
+# Package all three brains' weights into split tar parts for the same
+# GitHub release, and put the manifest + installer in the main package.
+echo "Packaging all Tri-Brain weights into release parts..."
+"${REPO_ROOT}/src/platform/apple_desktop/package_weights.sh" "${VERSION}" "${BUILD_DIR}"
+install -m 644 "${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256" "${PKG_DIR}/weights.sha256"
+install -m 755 "${REPO_ROOT}/src/platform/apple_desktop/install_release_weights.sh" "${PKG_DIR}/install_release_weights.sh"
+
 [[ ! -e "${ZIP_PATH}" && ! -L "${ZIP_PATH}" ]] || fail "refusing to replace existing ZIP: ${ZIP_PATH}"
 # CycloneDX SBOM: every resolved crate (with registry sha256) plus the
 # staged payload binaries/libs hashed as they ship. Emitted before the zips
@@ -425,7 +466,11 @@ fi
 
 cp -R "${PKG_DIR}" "${COMPAT_DIR}"
 ( cd "${BUILD_DIR}" && zip -r -y -9 "${COMPAT_ZIP}" "$(basename "${COMPAT_DIR}")" )
-( cd "${BUILD_DIR}" && shasum -a 256 "$(basename "${ZIP_PATH}")" "$(basename "${COMPAT_ZIP}")" ) > "${CHECKSUMS}"
+weight_files=("$(basename "${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256")")
+for f in "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-home.tar."?? "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-runtime.tar."??; do
+    [[ -f "${f}" ]] && weight_files+=("$(basename "${f}")")
+done
+( cd "${BUILD_DIR}" && shasum -a 256 "$(basename "${ZIP_PATH}")" "$(basename "${COMPAT_ZIP}")" "${weight_files[@]}" ) > "${CHECKSUMS}"
 
 # Per-artifact SBOM next to the zips so sign_release.sh picks it up for the
 # cosign pass alongside checksums.txt.
@@ -438,5 +483,5 @@ echo "Legacy updater compatibility package: ${COMPAT_ZIP}"
 echo "Checksums: ${CHECKSUMS}"
 echo ""
 echo "To publish:"
-echo "  1. gh release create v${VERSION} --repo savageAZfck/bad-apple-releases ${ZIP_PATH} ${COMPAT_ZIP} ${CHECKSUMS} ${BUILD_DIR}/sbom-${VERSION}.json"
+echo "  1. gh release create v${VERSION} --repo savageAZfck/bad-apple-releases ${ZIP_PATH} ${COMPAT_ZIP} ${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256 ${BUILD_DIR}/Bad_Apple-${VERSION}-weights-home.tar.?? ${BUILD_DIR}/Bad_Apple-${VERSION}-weights-runtime.tar.?? ${CHECKSUMS} ${BUILD_DIR}/sbom-${VERSION}.json"
 echo "  2. src/platform/apple_desktop/publish_cask.sh   # syncs version+sha and pushes the tap"

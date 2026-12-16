@@ -71,8 +71,18 @@ fi
 if ! pgrep -f 'BADAPPLE_SHARD_DIR=.*q14-mesh' >/dev/null && \
    ! lsof -nP -iTCP:8741 -sTCP:LISTEN >/dev/null 2>&1; then
     echo "booting GPU prefix :8741 (layers 0-20)..."
+    # Prefer the bridge shipped beside the release binaries; fall back to the
+    # local mil_spec build for development checkouts.
+    ane_bridge="${BADAPPLE_ANE_BRIDGE:-}"
+    if [ -z "$ane_bridge" ]; then
+        if [ -s "$BIN/libBadAppleANEBridge.dylib" ]; then
+            ane_bridge="$BIN/libBadAppleANEBridge.dylib"
+        else
+            ane_bridge="$HOME/mil_spec/target/release/libBadAppleANEBridge.dylib"
+        fi
+    fi
     nohup env BADAPPLE_SHARD_DIR="$PREFIX_DIR" \
-        BADAPPLE_ANE_BRIDGE="${BADAPPLE_ANE_BRIDGE:-$HOME/mil_spec/target/release/libBadAppleANEBridge.dylib}" \
+        BADAPPLE_ANE_BRIDGE="$ane_bridge" \
         BADAPPLE_ANE_DRAFT="${BADAPPLE_ANE_DRAFT:-1}" \
         BADAPPLE_ANE_DRAFT_KEEP_RESIDENT="${BADAPPLE_ANE_DRAFT_KEEP_RESIDENT:-1}" \
         BADAPPLE_DRAFT_MODEL="${BADAPPLE_DRAFT_MODEL:-$HOME/.bad_apple/ane/conversion_manifest.json}" \

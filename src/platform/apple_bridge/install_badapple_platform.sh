@@ -160,7 +160,17 @@ fi
 # native-only with this one exception: Piper has no macOS standalone build,
 # and the server discovers the binary at this venv path first.
 PIPER_VENV="${CONSOLE_HOME}/.local/share/badapple/venv"
-if ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper, transformers" >/dev/null 2>&1; then
+BUNDLED_PIPER=0
+if [[ -x "${REPO_ROOT}/runtime/piper/bin/piper" ]]; then
+    echo "Installing bundled Piper neural voice runtime..."
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" rm -rf "${PIPER_VENV}"
+    sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" mkdir -p "${CONSOLE_HOME}/.local/share/badapple"
+    cp -R "${REPO_ROOT}/runtime/piper" "${PIPER_VENV}"
+    chmod +x "${PIPER_VENV}/bin/piper" "${PIPER_VENV}/bin/python3"
+    chown -R "${CONSOLE_USER}":"${CONSOLE_GROUP}" "${PIPER_VENV}"
+    BUNDLED_PIPER=1
+fi
+if [[ "${BUNDLED_PIPER}" == "0" ]] && ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper, transformers" >/dev/null 2>&1; then
     echo "Provisioning Piper/Kokoro runtime (${PIPER_VENV})..."
     PYBIN=""
     for cand in python3.12 python3.11 python3.10; do
@@ -178,6 +188,9 @@ if ! sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/pyt
     fi
     chown -R "${CONSOLE_USER}":"${CONSOLE_GROUP}" "${CONSOLE_HOME}/.local/share/badapple"
 fi
+# Piper amy (bundled in the app's Resources/voices) is the default voice. The
+# optional Kokoro/Parler downloads only run when the runtime was not bundled.
+if [[ "${BUNDLED_PIPER}" == "0" ]]; then
 KOKORO_DIR="${CONSOLE_HOME}/.local/share/badapple/kokoro"
 KOKORO_MODEL_SHA256="f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96"
 KOKORO_VOICES_SHA256="bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
@@ -193,6 +206,7 @@ PARLER_REVISION="0392b9451a601e528fd863bbb0598431fee810d9"
 if [[ ! -f "${PARLER_DIR}/config.json" ]]; then
     echo "Fetching Parler-TTS model..."
     sudo -u "${CONSOLE_USER}" env HOME="${CONSOLE_HOME}" "${PIPER_VENV}/bin/huggingface-cli" download parler-tts/parler-tts-mini-v1 --revision "${PARLER_REVISION}" --local-dir "${PARLER_DIR}"
+fi
 fi
 install -d -o root -g wheel -m 750 "${BACKUP_ROOT}"
 BACKUP_DIR="$(mktemp -d "${BACKUP_ROOT}/${RELEASE_ID}.XXXXXX")"
