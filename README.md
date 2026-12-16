@@ -4,11 +4,10 @@
 > chips. A hash-chained ledger that proves every decision. No network at
 > runtime.**
 >
-> **Brain 1:** Qwen3-4B on the Neural Engine — reflex route and speculative
-> drafter.
+> **Brain 1:** Qwen3-4B on the Neural Engine — reflex route.
 > **Brain 2:** Qwen3-8B on the GPU — everyday reasoning.
-> **Brain 3:** Qwen3-14B split across GPU and Neural Engine — escalation
-> cortex for hard questions.
+> **Brain 3:** Qwen3-14B on the GPU — lazy escalation cortex for hard
+> questions.
 >
 > Don't trust this README. Verify it.
 
@@ -16,9 +15,11 @@
 
 ## The Tri-Brain at a glance
 
-Bad Apple runs **three concurrent brains** built on a 4B + 8B + 14B model
-set (26B parameters total). It fits on a 16 GB unified-memory Mac and keeps
-the heavy cortex behind a fail-closed memory gate.
+Bad Apple runs **three brains** built on a 4B + 8B + 14B model set (26B
+parameters total). It fits on a 16 GB unified-memory Mac. On ≤16 GB hosts the
+14B cortex is a **full 4-bit model on the Metal GPU**, loaded only when a hard
+query escalates and stopped again after the answer. Brain 2 is unloaded
+first so the two models never compete for memory.
 
 ```text
                   user query
@@ -29,68 +30,77 @@ the heavy cortex behind a fail-closed memory gate.
                       │
           ┌───────────┼────────────┐
           ▼           ▼            ▼
-     Brain 1      Brain 2      Brain 3 (hard only)
-   Qwen3-4B     Qwen3-8B      Qwen3-14B split
-   ANE :e5rt    GPU MLX       GPU layers 0–19  :8741
-   reflex +     everyday      ANE layers 20–39  :8744
-   K-token      reasoning     Leviathan spec decode
-   drafter                    with Brain 1 as draft
+     Brain 1      Brain 2      Brain 3 (hard only, lazy)
+   Qwen3-4B     Qwen3-8B      Qwen3-14B 4-bit
+   ANE :e5rt    GPU MLX       full GPU 127.0.0.1:8741
+   reflex       everyday      serial decode
+   router       reasoning     Brain 2 unloaded first
 ```
 
 | Brain | Model | Silicon | Role |
 |---|---|---|---|
-| **Brain 1** | Qwen3-4B int8 | Neural Engine, native e5rt | Reflex route; K-token speculative drafter for Brain 3 |
+| **Brain 1** | Qwen3-4B int8 | Neural Engine, native e5rt | Reflex route |
 | **Brain 2** | Qwen3-8B 4-bit | GPU, MLX | Default everyday reasoning |
-| **Brain 3** | Qwen3-14B split | GPU prefix (`:8741`) + ANE tail (`:8744`) | Escalation cortex for hard reasoning |
+| **Brain 3** | Qwen3-14B 4-bit | GPU, MLX (all layers) | Escalation cortex for hard reasoning; lazy start and stop |
 
 ### How routing works
 
 1. **Free-energy route.** The router scores the query and selects `4b`,
    `8b`, or `14b`. Simple questions stay on Brain 1 or Brain 2. High-entropy
-   questions escalate to the split 14B cortex.
-2. **Reflex path does not wake Brain 3.** A simple query answers on the
-   resident 8B GPU brain (or 4B ANE route) while the 14B mesh stays asleep.
-3. **Escalation path wakes the split cortex.** Brain 3 runs layers 0–19 on
-   the GPU and layers 20–39 on the ANE. Brain 1 proposes draft tokens and
-   Brain 3 verifies them (Leviathan speculative decoding).
-4. **M3 rolling-cortex gate.** Before and after escalation, the gate checks
+   questions escalate to the 14B cortex.
+2. **Reflex path does not wake Brain 3.** A simple query answers on Brain 2
+   while the 14B cortex stays asleep.
+3. **Escalation path unloads Brain 2, starts the 14B cortex, answers, then
+   stops it.** On a ≤16 GB Mac the 14B model runs all layers on the GPU in
+   full 4-bit. The 4B ANE drafter is off by default there because its cost
+   was more than its gain; Brain 3 decodes serially (K=1).
+4. **Memory budget is set at load.** The MLX shard calls
+   `mlx_set_wired_limit` (9 GiB) and sets the MLX memory limit (10 GiB) so
+   weights stay wired and macOS does not swap the model out.
+5. **M3 rolling-cortex gate.** Before and after escalation, the gate checks
    fail-closed limits:
 
    - total organism memory: `peak footprint <= 16 GiB`
    - rolling cortex: `RSS_total + swap_delta <= 4 GiB` at pre, post, and
      final checkpoints
 
-5. **Ledger.** Every route, escalation, speculative acceptance rate, memory
-   watermark, and M1/M2/M3 receipt tip is written to Bad Apple's
-   hash-chained ledger as a `brain_route` event.
+6. **Ledger.** Every route, escalation, memory watermark, and M1/M2/M3
+   receipt tip is written to Bad Apple's hash-chained ledger as a
+   `brain_route` event.
 
 ### Measured on a 16 GB Apple Silicon Mac
 
-From the passing end-to-end test (`tests/provetribrain_e2e.sh`, exit 0):
+From the passing end-to-end test (`tests/provetribrain_e2e.sh`, exit 0,
+December 2026, 16 GB host):
 
 | Path | Route | Brain | Tokens | Wall time | Speed |
 |---|---|---|---|---:|---:|---:|
-| Simple reflex query | `8b` | Brain 2, 8B GPU | 10 | 36.5 s | 0.274 tok/s |
-| Hard reasoning query | `14b` | Brain 3, 14B split | 10 | 213.1 s | 0.047 tok/s |
+| Simple reflex query | `8b` | Brain 2, 8B GPU | 10 | 8.25 s | 24.2 tok/s decode |
+| Hard reasoning query | `14b` | Brain 3, full 14B GPU | 10 | 2.30 s | 4.34 tok/s |
 
-- Reflex query kept `brain3_awake=False`.
-- Hard query woke `brain3_awake=True` and ran speculative decoding:
-  6 cycles, K=4, 30 tokens proposed, 10 accepted, **16.7% acceptance**,
-  lossless.
-- **Peak total organism footprint: 9.84 GiB of 16 GiB.**
-- **Rolling 14B cortex gate: 3.61 GiB of 4 GiB** (pre, post, final passed).
+- Reflex wall includes the 4B ANE route probe (6.43 s) and 8B generation
+  (1.82 s). Native 8B decode is **24.2 tok/s**.
+- Reflex query kept `brain3_awake=false`. The 14B cortex was asleep.
+- Hard query woke `brain3_awake=true`, unloaded Brain 2 first (5.03 GB →
+  0.18 GiB), and answered in **2.30 s** — about **92× faster** than the old
+  split-mode run (213.1 s).
+- **Peak total organism footprint: 8.19 GiB of 16 GiB.**
+- **Rolling 14B cortex gate: 0.36 GiB of 4 GiB** (pre, post, final passed).
+- **Swap growth during the hard query: 0.10 GiB (105 MB)** — down from about
+  7.4 GiB in the old split-mode run.
+- Post-teardown footprint: **0.29 GiB**.
 - Two `brain_route` ledger events appended and verified; chain check passed.
-- **Honest limits:** the 14B escalation is slow (about 0.05 tok/s) and uses
-  disk swap during the hard query (about 7.4 GiB of swap growth in the
-  measured run). It fits the gates, but the 4 GiB cortex limit has little
-  headroom.
+- **Honest limits:** the 14B cortex takes exclusive use of memory while it is
+  awake (Brain 2 is unloaded), its first escalation pays a cold model start,
+  and it decodes at about 4.3 tok/s on a 16 GB Mac. It is a correctness
+  escape hatch, not a speed-first mode.
 
 ### Tri-Brain commands
 
 ```bash
-# Full proof: boots 8B + 14B split mesh, runs reflex + hard queries,
-# checks memory gates, ledger, cert, and receipt tips, then stops
-# every daemon it started.
+# Full proof: boots 8B, runs reflex + hard queries with lazy 14B lifecycle,
+# checks memory gates, ledger, cert, and receipt tips, then stops every
+# daemon it started.
 bash tests/provetribrain_e2e.sh
 
 # Individual pieces
@@ -99,10 +109,10 @@ badapple tribrain status         # live pids, routes, memory, receipt tips
 badapple tribrain run \
     --reflex-prompt "What is a good hobby for a rainy day?" \
     --hard-prompt "Design a fault-tolerant distributed consensus protocol..." \
-    --max-tokens 10 --draft-k 4
+    --max-tokens 10
 
 badapple tribrain verify-ledger --tail 2
-tools/mesh14_up.sh               # bring up 14B GPU+ANE split mesh
+tools/mesh14_up.sh               # bring up the 14B full-GPU mesh
 tools/mesh14_up.sh --down        # stop it
 ```
 
@@ -120,7 +130,7 @@ bar — with the parts a creature needs, not just the parts a demo needs:
 
 | Organ | Implementation |
 |---|---|
-| **Brains** | The Tri-Brain stack above: 4B ANE, 8B GPU, 14B split |
+| **Brains** | The Tri-Brain stack above: 4B ANE, 8B GPU, lazy 14B GPU |
 | **Fast tier** | Qwen2.5-0.5B for instant deterministic queries (optional) |
 | **Eyes** | Screen capture → Qwen2-VL-2B change-narration → `Saw:` percepts |
 | **Ears** | Whisper large-v3 turbo ASR, ambient hearing (opt-in) |
@@ -150,7 +160,7 @@ the self is the chain, and the chain is verifiable offline by anyone holding
 ### The ANE brain
 
 Every Apple Silicon Mac ships a Neural Engine that sits idle while the GPU
-does all the work. Bad Apple puts Brain 1 and the 14B tail on it.
+does all the work. Bad Apple uses it for Brain 1, the 4B reflex router.
 
 `badapple-aneconvert` converts a Hugging Face safetensors checkpoint into
 sharded, stateful, weight-only-int8 CoreML artifacts — **in pure Rust, with
@@ -191,7 +201,7 @@ against live subsystem state — nothing is scripted.
 | `badapple export-proof` | Self-contained verification bundle, no secrets required |
 | `badapple --doctor` | Diagnostics and ledger hash-chain verification |
 | `badapple tribrain status` | Live Tri-Brain pids, routes, memory, receipt tips |
-| `bash tests/provetribrain_e2e.sh` | Concurrent 8B + 4B + split 14B, memory gates, ledger tip |
+| `bash tests/provetribrain_e2e.sh` | Lazy 8B + 4B + full 14B lifecycle, memory gates, ledger tip |
 | `badapple tribrain verify-ledger --tail 2` | Verify `brain_route` ledger tail |
 | `badapple ify status` | Watchdog phase, baseline, findings |
 | `badapple tape status` | Flight-recorder ring: frames, head hash, incidents |
@@ -213,9 +223,9 @@ brew install --cask bad-apple
 ```
 
 The cask installs the app, the bundled Piper neural voice runtime
-(`en_US-amy-medium`), and all three brains' weights: 4B ANE, 8B GPU, and the
-split 14B cortex. The installer downloads and verifies the split weight
-archive parts from the same release automatically.
+(`en_US-amy-medium`), and the brains' weights: 4B ANE, 8B GPU, and the 14B
+cortex. The installer downloads and verifies the weight archive parts from
+the same release automatically.
 
 ### Direct download
 
@@ -235,9 +245,10 @@ osascript -e 'do shell script "cd /path/to/bad_apple && src/platform/apple_bridg
 ```
 
 **Hardware:** Apple Silicon (M1+). 8 GB minimum for the base daemon; 16 GB
-recommended for the Tri-Brain stack. The measured three-brain footprint is
-**9.84 GiB** on a 16 GB Mac, plus swap during 14B escalation. Allow about
-45 GB free disk for models, ANE artifacts, split shards, and state.
+recommended for the Tri-Brain stack. The measured three-brain peak footprint
+is **8.19 GiB** on a 16 GB Mac, with about **0.1 GiB** of swap growth during
+14B escalation. Allow about 45 GB free disk for models, ANE artifacts, split
+shards, and state.
 
 ---
 
@@ -262,9 +273,10 @@ badapple CLI / menu bar / voice / dashboard (127.0.0.1:8787)
    │                + resident 0.5B fast tier
    │                + reusable prompt-prefix KV cache
    ├─ Brain 1 ANE:  Qwen3-4B int8 via CoreML/e5rt
-   │                reflex route + K-token speculative drafter
-   ├─ Brain 3 mesh: Qwen3-14B split
-   │                GPU layers 0–19 :8741 ↔ ANE layers 20–39 :8744
+   │                reflex route
+   ├─ Brain 3 mesh: lazy Qwen3-14B 4-bit on Metal GPU
+   │                full layers, wired limit via mlx_set_wired_limit
+   │                unloads Brain 2 first, stops after the answer
    ├─ Tri-Brain router: free-energy route (4b / 8b / 14b)
    │                    M3 rolling-cortex gate (RSS + swap ≤ 4 GiB)
    │                    total footprint gate (≤ 16 GiB), ledgered
@@ -297,7 +309,7 @@ Independent verification & oversight:
 | Sovereign ledger | Independent re-verified sealed copy | `badapple export-proof` + `verify_public` |
 | Secure Enclave checkpoints | Daily signed chain-tip + Merkle root | `badapple receipts` |
 | Tri-Brain receipts | M1/M2/M3 receipt tips anchored in `brain_route` events | `badapple tribrain verify-ledger --tail 2` |
-| Tri-Brain proof | Concurrent 8B + 4B + split 14B, gates, ledger | `bash tests/provetribrain_e2e.sh` |
+| Tri-Brain proof | Lazy 8B + 4B + full 14B lifecycle, gates, ledger | `bash tests/provetribrain_e2e.sh` |
 | Flight recorder | Pre-execution intent frames + incident bundles | `badapple tape verify <bundle>` |
 | Oversight bulletins | Signed summary by authority class | `badapple-bulletin --verify <path>` |
 | Provenance | Model load/swap anchored to signed brain_manifest | `/var/lib/bad_apple/provenance.jsonl` |
@@ -316,8 +328,9 @@ Read [THREAT_MODEL.md](THREAT_MODEL.md) and [SECURITY.md](SECURITY.md) first.
   Gatekeeper warning.
 - **Local model ceiling.** Brains are 4B/8B/14B-class open weights. Better
   open models drop in without touching memory, identity, or governance.
-- **Tri-Brain speed and swap.** The 14B path is slow on a 16 GB Mac and
-  uses disk swap. Gates pass; it is not a speed-first mode.
+- **Tri-Brain memory and speed.** The 14B cortex runs alone: Brain 2 is
+  unloaded before it starts, and it stops after the answer. Decode is about
+  4.3 tok/s on a 16 GB Mac. Gates pass with low swap growth.
 - **Prompt injection is a real residual.** Policy, cages, and firewall
   bound it; they do not eliminate it. See THREAT_MODEL.md §5.
 - **Fail-closed by design.** Denied tools stay denied; approvals are
