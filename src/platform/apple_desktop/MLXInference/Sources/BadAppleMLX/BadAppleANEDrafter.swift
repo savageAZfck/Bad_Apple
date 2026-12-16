@@ -209,6 +209,10 @@ public actor BadAppleANEDrafter {
     }
 
     public func unload(reason: String) {
+        guard !inUse else {
+            NSLog("[BadAppleANEDrafter] unload deferred: session in use (%@)", reason)
+            return
+        }
         guard let current = handle else { return }
         handle = nil
         inUse = false
@@ -264,6 +268,12 @@ public actor BadAppleANEDrafter {
 
     private func installPressureHandler() {
         guard pressureSource == nil else { return }
+        // The mesh/tri-brain rank keeps the 4B drafter pinned for the whole
+        // escalation pass; unloading it mid-session invalidates the bridge
+        // handle under an active Session and can crash the rank.
+        if ProcessInfo.processInfo.environment["BADAPPLE_ANE_DRAFT_KEEP_RESIDENT"] == "1" {
+            return
+        }
         let source = DispatchSource.makeMemoryPressureSource(eventMask: [.critical], queue: .global(qos: .utility))
         source.setEventHandler { [weak self] in
             guard let self else { return }

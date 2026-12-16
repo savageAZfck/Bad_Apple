@@ -84,6 +84,8 @@ mod sentinel {
 pub mod simd;
 pub mod strategy_library;
 pub mod tensor_brain;
+#[cfg(feature = "coyote-sys")]
+pub mod tribrain;
 pub mod vault;
 pub mod wasm_cage;
 pub mod workspace_watcher;
