@@ -18,7 +18,7 @@ tail -n 50 /var/log/bad_apple_mlx_server.log
 
 Look for:
 
-- `[daemon] model loaded` — the 7B brain is ready.
+- `[daemon] model loaded` — the default `Qwen3-8B-4bit` brain is ready.
 - `safe_mode` — the supervisor shut something down due to repeated failures.
 - `Socket path ... does not exist` — the gatekeeper or MLX daemon is not running.
 
@@ -82,13 +82,14 @@ it fails, fix the listed item:
 
 - **macOS version**: macOS 26.0 or later is required.
 - **Apple Silicon**: Bad Apple runs on arm64 only.
-- **RAM**: 8 GB is the practical minimum, 16 GB is comfortable. The 7B model
-  uses about 4 GB at peak; the rest is for macOS. On 8 GB the installer sets a
-  smaller KV cache automatically.
+- **RAM**: 8 GB is the practical minimum, 16 GB is comfortable. The default
+  `Qwen3-8B-4bit` model uses about 4.7 GB at peak; the rest is for macOS. On
+  8 GB the installer sets a smaller KV cache automatically.
 - **Disk**: Keep at least 40 GB free for the OS, model, and swap.
 - **Xcode / CLT**: Run `xcode-select --install`.
-- **Model cache**: First launch downloads the 7B model if it is not cached.
-  Set `BADAPPLE_ALLOW_DOWNLOADS=1` or seed the cache from another machine.
+- **Model cache**: First launch downloads the default `Qwen3-8B-4bit` model (and
+  the tri-brain weights when installed) if not cached. Set
+  `BADAPPLE_ALLOW_DOWNLOADS=1` or seed the cache from another machine.
 
 ## Built-in diagnostic tools
 

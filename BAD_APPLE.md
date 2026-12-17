@@ -10,17 +10,17 @@ Bad Apple is also a **continuity-of-self layer**: identity is bound to owner-hel
 
 ## Brains / Models
 
-The shipped daemon plist pins `BADAPPLE_MAIN_MODEL=mlx-community/Qwen3-8B-4bit` as the live GPU brain for both text and voice. The code-level default remains the 7B Qwen 2.5 Coder 4-bit brain (used when the env var is unset), and other models — such as a 9B Qwen 3.5 4-bit — remain switchable via `badapple model use` / `BADAPPLE_MAIN_MODEL`. There is no separate voice bundle to swap in and out, which removes the old multi-second mode-switching lag.
+The shipped daemon plist pins `BADAPPLE_MAIN_MODEL=mlx-community/Qwen3-8B-4bit` as the live GPU brain for both text and voice. The code-level default is the same `mlx-community/Qwen3-8B-4bit` (`BadAppleEngineDaemon.swift:30,1360-1368`; `BadAppleInference.swift:1800-1806`); the 7B Qwen 2.5 Coder remains available as the `coder_7b` profile (`BadAppleModelManager.swift:102-108`). Other models — such as a 9B Qwen 3.5 4-bit — are switchable via `badapple model use` / `BADAPPLE_MAIN_MODEL`. The registry lists profiles from 0.5B through 671B (380 GB), and `recommendForMemory` picks the largest model that fits (`BadAppleModelManager.swift:84-171,1268-1277`). `mesh-brain` can layer-split any model with `num_hidden_layers >= hosts` across Macs (`src/mesh_brain.rs:1-19,78-170`), and P2P model transfer allows files up to 80 GiB (`src/p2p_model.rs:38-41`). There is no separate voice bundle to swap in and out.
 
 | Component | Model | Size | Role |
 |---|---|---|---|
 | Target LLM (shipped launchd default) | `mlx-community/Qwen3-8B-4bit` | ~4.7 GB | General chat, tool reasoning, voice |
 | Target LLM (code default / fallback) | `mlx-community/Qwen3-8B-4bit` | ~4.5 GB | General chat, coding, and tool reasoning |
 | Target LLM (switchable) | `caiovicentino1/Qwen3.5-9B-HLWQ-MLX-4bit` | ~6.2 GB | Heavier general reasoning: `badapple model use <ref>` |
-| Speculative draft (armed) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Resident draft model — proposes tokens, the 7B verifies; `BADAPPLE_SPECULATIVE_DRAFT` in the daemon plist |
+| Speculative draft (armed) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Resident draft model — proposes tokens, the main brain verifies; `BADAPPLE_SPECULATIVE_DRAFT` in the daemon plist |
 | Fast tier (config-gated) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Optional instant-answer tier; needs `BADAPPLE_FAST_TIER=1` + `BADAPPLE_FAST_MODEL` set |
 | RAG embeddings | `BAAI/bge-small-en-v1.5` | small | Local sentence-transformer on CPU |
-| TTS voice | `en_US-amy-medium` (default) | small | Native AVFoundation TTS server (`badapple-tts`) |
+| TTS voice | `Best` (default; resolves to first available Piper voice; bundled `en_US-amy-medium`) | small | Native TTS server (`badapple-tts`) |
 
 All models are downloaded and cached on the Mac. At runtime, **no prompt, response, or action leaves the machine**.
 
@@ -28,9 +28,9 @@ All models are downloaded and cached on the Mac. At runtime, **no prompt, respon
 
 ## Speed / Token Throughput
 
-Live numbers from the daemon log on a 16 GB Apple Silicon M-series Mac. These runs were measured on the 7B Coder brain (the code-level default); the shipped launchd default is now Qwen3-8B-4bit — treat the table below as representative of the 7B-class tier rather than a re-measurement of the 8B.
+Live numbers from the daemon log on a 16 GB Apple Silicon M-series Mac. These runs were measured on the 7B Coder profile (not the current code default); the shipped launchd and code default is Qwen3-8B-4bit — treat the table below as representative of the `coder_7b` profile rather than a re-measurement of the 8B. Current Tri-Brain measurements are in README.md.
 
-### Text mode (7B-class, measured)
+### Text mode (`coder_7b` profile, measured — not current default)
 
 Observed ranges on a 16 GB Apple Silicon Mac with the 7B Coder brain loaded:
 
@@ -101,7 +101,7 @@ Voice uses the main GPU brain (shipped default: Qwen3-8B-4bit). When fast tier i
 
 ## What Bad Apple can do
 
-Bad Apple is a private, on-device personal AGI for macOS. It runs an 8B Qwen 3 brain on Apple Silicon using MLX (code-level default: 7B Qwen 2.5 Coder) — accelerated by a resident 0.5B speculative draft and a reusable prompt-prefix KV cache — with other brains such as a 9B Qwen 3.5 switchable via the model registry. It answers questions, runs local tools, indexes files, watches conditions, holds standing orders, anticipates your calendar, guards the machine's perimeter, and speaks responses through a native AVFoundation TTS server. After the models are downloaded once, **no prompt, response, or action leaves the Mac**.
+Bad Apple is a private, on-device personal AGI for macOS. It runs an 8B Qwen 3 brain on Apple Silicon using MLX (code-level default: `mlx-community/Qwen3-8B-4bit`) — accelerated by an optional 0.5B draft and a reusable prompt-prefix KV cache — with other brains such as a 9B Qwen 3.5 switchable via the model registry. It answers questions, runs local tools, indexes files, watches conditions, holds standing orders, anticipates your calendar, guards the machine's perimeter, and speaks responses through a native AVFoundation TTS server. After the models are downloaded once, **no prompt, response, or action leaves the Mac**.
 
 When asked, it can say:
 
@@ -111,7 +111,7 @@ When asked, it can say:
 
 ### Core
 
-- **Local Qwen 3 8B inference** on Apple Silicon GPU (MLX; Qwen 2.5 Coder 7B code default, 9B Qwen 3.5 and others switchable)
+- **Local Qwen 3 8B inference** on Apple Silicon GPU (MLX; Qwen3-8B-4bit code default, 9B Qwen 3.5 and others switchable, registry through 671B)
 - **0.5B fast tier** for instant greetings, identity, time, simple math, and deterministic queries
 - **Single main brain** for both text and voice, no dual-model swap
 - **Streaming token output** to terminal or TTS
@@ -230,7 +230,7 @@ Voice queries respect the selected persona and roast mode by passing `--persona 
 
 - `--speak` streams each sentence to the local **native TTS server** (`badapple-tts`) and plays with `afplay`
 - `⌘⇧⎋` or the Voice → Stop Speaking menu item interrupts any in-flight speech immediately and returns the mic to listening
-- Voice can be changed via `BADAPPLE_TTS_VOICE` (default `en_US-amy-medium`)
+- Voice can be changed via `BADAPPLE_TTS_VOICE` (default `Best`, which resolves to the first available Piper voice; bundled voice is `en_US-amy-medium`)
 - `BADAPPLE_TTS_LENGTH_SCALE` and `BADAPPLE_TTS_VOLUME` control voice speed and volume
 - TTS server runs under `com.badapple.tts`
 
@@ -251,9 +251,9 @@ Built-in persona packs (in `personas.json`) include Wicket (witty Londoner), Gen
 | Layer | Mechanism | Where it lives |
 |---|---|---|
 | Output firewall | Streaming Aho-Corasick blocklist on generated text | `badapple-engine` |
-| Audit | Append-only SHA-256–chained JSONL with secret/PII redaction; independent HMAC-SHA256 sovereign copy + Secure Enclave checkpoints via `badapple-sovereign` | `/var/lib/bad_apple/ledger.jsonl` |
+| Audit | Append-only hash-chained JSONL with secret/PII redaction (HMAC-SHA256 when a SLICKS key exists, plain SHA-256 otherwise); independent HMAC-SHA256 sovereign copy + Secure Enclave checkpoints via `badapple-sovereign` | `/var/lib/bad_apple/ledger.jsonl` |
 | Watchdog | IFY (`badapple-ify`): verifies each new ledger line as it arrives, learns event/tool/approval baselines over a 14-day gestation, surfaces anomalies as approval-gated proposals, and in autopilot phase can pull the kill switch on critical findings (chain break, ledger truncation). See `IFY.md` | `~/.bad_apple/ify/` |
-| Approvals | Proposal/approve workflow for `run_shell`, `run_applescript`, `write_file`, `index_documents` | `badapple-engine` |
+| Approvals | Proposal/approve workflow for `run_shell`, `run_applescript`, `write_file`, `index_documents` and other destructive tools; when autopilot is on, `evaluate` approves all non-kill tools without prompting (`BadAppleTools.swift:2274-2279`; shipped policy defaults autopilot false) | `badapple-engine` |
 | Council | 14 deterministic seats (4 financial minds + 10 strategists) vote on every gated action via an 8-feature action encoder (destructiveness, irreversibility, blast radius, sensitivity, privilege, scope, cost, novelty); under autopilot, passed votes execute and failed votes escalate to a human proposal; every deliberation is journaled as `council_deliberation` with per-seat votes and rationales | `BadAppleCouncil.swift` |
 | Cache | Persona-scoped semantic cache; no cache for tool queries or voice | `badapple-engine` |
 
@@ -345,7 +345,7 @@ New flags:
 - **Air-gapped at runtime**: no network calls for inference or actions
 - **Hardware-bound identity**: every client and the daemon prove themselves with SLICKS v2 (Secure Enclave ECDSA), with SLICKS v1 (HMAC-SHA256) as a fallback
 - **Actor-isolated subsystems**: resources, circuit breakers, persona, workspace, P2P, MCP, cache, audit, model, and health run as supervised actors
-- **Fail-closed tools**: file writes are restricted to `BADAPPLE_NOTES_DIR`; shell/AppleScript calls are gated
+- **Fail-closed tools**: `write_file` is restricted to `notes_dir` when `policy.yaml` sets it (shipped policy sets `~/.bad_apple/notes`); other writes stay inside the path jail (`$HOME`, `/tmp`, `/var/tmp`, workspace). Shell/AppleScript calls are allowlisted/gated (`BadAppleTools.swift:2079,2304-2309,3766-3801`, `policy.yaml:72-75`)
 - **Local-only audio**: TTS happens on-device
 
 ---
@@ -388,7 +388,7 @@ target/release/badapple -n 240 "Write me a poem about bare metal"
 | `BADAPPLE_PREFILL_STEP_SIZE` | `2048` (installer default on 16 GB) | Max tokens to prefill in one step |
 | `BADAPPLE_DFLASH_QUANTIZE_KV` | `1` | Quantize key/value cache |
 | `BADAPPLE_PROMPT_FILE` | `prompt.txt` | Hot-reloadable system prompt |
-| `BADAPPLE_TTS_VOICE` | `en_US-amy-medium` | Default TTS voice |
+| `BADAPPLE_TTS_VOICE` | `Best` | Resolves to first available Piper voice; bundled voice is `en_US-amy-medium` |
 
 ---
 
@@ -398,4 +398,4 @@ target/release/badapple -n 240 "Write me a poem about bare metal"
 - **Throughput is workload-dependent**: DFlash acceptance swings from ~45% to ~80%, so tok/s swings with it. Sustained 22–33 tok/s is possible on high-acceptance turns but not guaranteed for every prompt on this hardware.
 - **First-token latency is dominated by prefill**: a cold model start can take ~14 s on a 16 GB Mac; warm cached prompts are usually sub-second.
 - **Max-token cutoffs are cleaned up**: if the model runs out of output tokens mid-sentence, the response is trimmed to the last complete sentence so it doesn't end on a dangling word.
-- `automation_cage` and `wasm_cage` are **not dead code** despite earlier docs claiming otherwise: `src/bin/gatekeeper.rs`'s `post_process_response()` runs on every single response, for both SLICKS v1 and v2 clients, scanning the model's output for ` ```badapple-action ` / ` ```badapple-wasm ` blocks and executing them in the respective sandbox. The 576-D `tensor_brain` classifier (`SemanticRouter`) and its `FastActionResolver` fast-path *are* effectively bypassed for SLICKS v2 clients (the default whenever the identity agent socket is present, i.e. the normal case on an installed machine) — v2 requests skip straight to `forward_v2_to_mlx`, which proxies the handshake end-to-end and only applies cage/wasm post-processing to the final text, without the native complexity classification or regex fast-action matching. That classify+fast-action path remains live for SLICKS v1 clients (`BADAPPLE_SLICKS2=0`, or no identity agent running). The active stack is the gatekeeper (proxy + cage/wasm post-processing, always; native classifier + fast actions, v1-only) + MLX server + CLI + TTS server + menu bar.
+- `automation_cage` and `wasm_cage` are **not dead code** despite earlier docs claiming otherwise: `src/bin/gatekeeper.rs`'s `post_process_response()` scans the final `Done` text for both SLICKS v1 and v2 clients and executes ` ```badapple-action ` / ` ```badapple-wasm ` blocks in the respective sandbox. Streamed `Token` frames are forwarded without this post-processing (`src/bin/gatekeeper.rs:613-617,719-723`). The gatekeeper's `SemanticRouter` (backed by Coyote organ weights, not a Candle model) and its `FastActionResolver` fast path are bypassed for SLICKS v2 clients — v2 requests proxy the handshake end-to-end without native complexity classification or regex fast-action matching. That path remains live for SLICKS v1 clients (`BADAPPLE_SLICKS2=0`, or no identity agent running). The active stack is the gatekeeper (v1 handler / v2 proxy + cage/wasm/firewall post-processing on final text) + MLX server + CLI + TTS server + menu bar.

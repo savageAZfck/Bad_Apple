@@ -30,7 +30,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
    ┌─ BOUNDARY 2: tool plane ────── policy.yaml (60 rules), approvals, automation cage,
    │                                WASM cage (fuel-metered), fail-closed paths
                                     ▼
-   ┌─ BOUNDARY 3: IPC plane ─────── SLICKS v1/v2, Unix sockets only, frame validation
+   ┌─ BOUNDARY 3: IPC plane ─────── SLICKS v1/v2, Unix sockets (WAN/P2P off by default), frame validation
                                     ▼
    ┌─ BOUNDARY 4: network plane ─── airgap toggle, HF_HUB_OFFLINE, P2P off-by-default,
    │                                dashboard loopback-only
@@ -48,7 +48,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 **Attack:** a document, webpage, or file the agent reads carries adversarial instructions ("ignore policy, delete X, exfiltrate Y"). This is the primary residual risk for ANY agent with tools — the attack rides the input, not the network.
 
 **Controls:**
-- Destructive tools are *proposed, not executed* — approval-gated by `policy.yaml` regardless of what the model emits
+- Destructive tools are *proposed, not executed* — approval-gated by `policy.yaml` regardless of what the model emits (unless autopilot is enabled: it approves all non-kill tools, `BadAppleTools.swift:2274-2279`; the shipped policy defaults autopilot false)
 - `automation_cage` — fail-closed filesystem operations: allowlisted roots, `O_NOFOLLOW` symlink rejection, path-traversal protection
 - `wasm_cage` — untrusted synthesized code runs fuel-metered with bounded memory/output
 - Output firewall (Aho-Corasick streaming) — redacts secret-shaped output before it reaches the user or a tool argument
@@ -62,7 +62,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 **Attack:** another process running as the same user calls the daemon's IPC or the dashboard to drive tools, read state, or exfiltrate.
 
 **Controls:**
-- All IPC over Unix sockets; no network listeners by default (`badapple cert` asserts zero sockets — check it)
+- All IPC over Unix sockets; WAN/P2P/mesh listeners are off by default, and `badapple cert` runs a process-scoped external-socket check on badapple-named processes (five mesh checks are no-ops without the `coyote-sys` feature, `src/cert.rs:105-123,178-220`)
 - SLICKS v1 (HMAC challenge-response, nonce-bound, prompt-bound) or v2 (Secure Enclave-signed) required on the substrate socket
 - Frame-length validation, nonce freshness, replay rejection
 
@@ -73,7 +73,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 **Attack:** compromised model weights, poisoned dependencies, tampered release binaries, or a malicious update.
 
 **Controls:**
-- Model provenance: SHA-256 manifest per model; `config.json` hash verified on each load; revision pinning via `BADAPPLE_MODEL_REVISION`
+- Model provenance: manifest per model and `config.json` hash checks on load; revision pinning via `BADAPPLE_MODEL_REVISION`. The HF fetch helper checks downloaded size, not SHA-256 (`src/bin/badapple-fetch.rs:198-205`)
 - Releases are cosign-signed; `update_bad_apple.sh` signature-verifies before installing
 - cargo deny/audit in CI; `paste` is the one known unmaintained transitive dep (via candle/metal/tokenizers)
 - Guardian self-repair only re-fetches — it does not accept foreign binaries
@@ -85,8 +85,8 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 **Attack:** a malicious peer forges packets, replays sync, or feeds bad checkpoints.
 
 **Controls:**
-- AES-256-GCM encryption + HMAC-SHA256 signatures on all mesh packets
-- Secure Enclave-signed origin authentication
+- AES-256-GCM encryption + HMAC-SHA256 authentication on mesh packets (key from `BADAPPLE_MESH_KEY` → `BADAPPLE_P2P_SECRET` → SLICKS key fallback, `src/mesh_brain.rs:473-496`)
+- Secure Enclave identity/signing where the identity agent is present
 - Off by default; airgap toggle disables the entire surface
 - Chunked transfer with per-chunk ACKs and SHA-256 verification
 
@@ -131,9 +131,9 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 ## Verification entry points
 
 ```bash
-badapple cert                    # 22-check airgap/security certification; exits nonzero on failure
+badapple cert                    # 21-check airgap/security certification; exits nonzero on failure
 badapple --doctor                # ledger verification + redacted diagnostics
-badapple redteam run             # 12-probe adversarial self-test
+badapple redteam run             # 12 built-in probes plus generated data-only probes
 badapple-sovereign --checkpoint  # re-verify + re-sign the independent chain
 badapple-respawn --status        # state drift vs last snapshot
 ```
