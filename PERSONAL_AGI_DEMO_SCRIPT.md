@@ -35,7 +35,7 @@ DEMO=1 PAUSE=2 ./personal_agi_proof.sh
 > "Memory. We write a proof token to her working memory. Later we ask for it. She returns it. The memory survives the turn."
 
 ### 5 · she can act and receipt it
-> "Action. She writes a file and reads it back. Every tool call lands on a hash-chained ledger that she signs. She can do things, and she can prove she did them."
+> "Action. She writes a file and reads it back. Every tool call lands on a hash-chained ledger (HMAC-keyed when a SLICKS key exists), with signed checkpoints. She can do things, and she can prove she did them."
 
 ### 6 · the council votes before she acts
 > "Deliberation. Before a risky action, her 14-seat council deliberates and votes. The verdict is recorded. This is not a model guessing — it is a governed decision with preserved dissent."

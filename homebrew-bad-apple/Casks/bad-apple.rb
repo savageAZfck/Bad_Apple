@@ -81,9 +81,9 @@ cask "bad-apple" do
 
     The system daemons, Piper neural voice runtime, and all Tri-Brain
     weights are installed during this cask. The three brains are:
-      Brain 1: Qwen3-4B on the Neural Engine (reflex + drafter)
-      Brain 2: Qwen3-8B on the GPU (everyday reasoning)
-      Brain 3: Qwen3-14B split across GPU + Neural Engine (hard reasoning)
+      Brain 1: shipped 4B ANE manifest on the Neural Engine (reflex route; configurable)
+      Brain 2: Qwen3-8B-4bit on the GPU (everyday reasoning; shipped/code default)
+      Brain 3: Qwen3-14B-4bit (full GPU on <=16 GB; split GPU + Neural Engine above 16 GB; escalation)
     The installer downloads the split weight parts from this release and
     verifies their SHA-256 checksums. No first-use model download is needed.
   EOS

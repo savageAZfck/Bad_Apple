@@ -1,6 +1,6 @@
 # Bad Apple Audit Ledger Format
 
-The primary audit ledger (`/var/lib/bad_apple/ledger.jsonl`) is the runtime's own attestation of everything it did. It is hash-chained, HMAC-authenticated, secret-redacted, and re-verified independently by `badapple-sovereign` (which writes a second, sealed chain using the public `sovereign_ledger` crate — see its SPEC.md for the sovereign-chain format).
+The primary audit ledger (`/var/lib/bad_apple/ledger.jsonl`) is the runtime's own attestation of everything it did. It is hash-chained, secret-redacted, and keyed with HMAC-SHA256 when a SLICKS key exists (plain SHA-256 otherwise), then re-verified independently by `badapple-sovereign` (which writes a second, sealed chain using the public `sovereign_ledger` crate — see its SPEC.md for the sovereign-chain format).
 
 ## Record structure
 
@@ -8,26 +8,23 @@ One JSON object per line. Fields:
 
 | field | type | meaning |
 |---|---|---|
-| `seq` | uint | monotonically increasing sequence, starting at 1 |
-| `ts_ms` | int | Unix milliseconds |
-| `kind` | string | event kind: `query`, `response`, `tool_call`, `tool_result`, `approval`, `cache_hit`, `error`, `control` |
-| `actor` | string | `user`, `model`, `system`, `ify` |
-| `payload` | object | event-specific data (redacted before write) |
-| `prev_hash` | hex | SHA-256 of the previous record's canonical preimage |
-| `hash` | hex | SHA-256 of this record's canonical preimage |
-| `mac` | hex | HMAC-SHA256 over the record, keyed by the local ledger key |
+| `ts` | string | ISO-8601 timestamp |
+| `type` | string | event type: `query`, `response`, `tool_call`, `tool_result`, `approval`, `cache_hit`, `error`, `control`, etc. |
+| `data` | object | event-specific data (redacted before write; includes `persona` and `policy_hash`) |
+| `prev_hash` | hex | previous entry's `hash`, or the genesis hash for the first entry |
+| `hash` | hex | HMAC-SHA256 of the canonical body (keyed by SLICKS key), or SHA-256 if no key |
 
 ## Chain construction
 
 ```
-preimage = version || seq || ts_ms || kind || actor || canonical(payload) || prev_hash
-hash     = SHA-256(preimage)
-mac      = HMAC-SHA256(ledger_key, preimage)
+body = canonical_json(ts, type, redacted_data, prev_hash)
+hash = HMAC-SHA256(slicks_key, body)   # when a SLICKS key exists
+     = SHA-256(body)                   # otherwise
 ```
 
-- `seq` must be `prev.seq + 1`; first record has `seq = 1` and `prev_hash = ""`
-- `canonical(payload)` is deterministic JSON serialization (sorted keys, no whitespace)
-- Any gap in `seq`, mismatch in `prev_hash`, or MAC failure fails verification — the verifier does not skip or reorder
+- The first entry's `prev_hash` is `SHA-256("bad-apple-genesis-v1")`
+- `canonical_json` sorts keys and uses UTF-8, matching the Python ledger format
+- Any mismatch in `prev_hash` or recomputed `hash` fails verification — the verifier does not skip or reorder
 
 ## Redaction (before write)
 
@@ -42,8 +39,10 @@ Redaction is a one-way transform: the ledger records *that* a secret was present
 ## Verification
 
 ```bash
-badapple --doctor                # walks the chain, checks hashes/MACs/sequence
+badapple --doctor                # walks the chain and checks linkage/hashes
+badapple cert                    # certification includes a ledger redaction check
 badapple-sovereign               # re-verifies every entry into the sovereign copy
+badapple tribrain verify-ledger --tail 2   # verify a ledger tail
 ```
 
 The verifier recomputes each preimage from the record's fields and compares `hash` and `mac`; it does not trust the stored values. A record that parses but recomputes differently fails.

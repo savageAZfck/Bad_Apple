@@ -221,7 +221,8 @@ target/release/badapple firewall status    # patterns, artifact, freshness
 ## Hash-chained audit ledger
 
 Every query, tool call, cache hit, and response is appended to
-`/var/lib/bad_apple/ledger.jsonl` with SHA-256 chaining.  Verify the chain with
+`/var/lib/bad_apple/ledger.jsonl` with a hash chain (HMAC-SHA256 when a SLICKS
+key exists, plain SHA-256 otherwise). Verify the chain with
 `target/release/badapple --doctor` or the standalone `verify-ledger` tool when
 available.
 
@@ -419,7 +420,8 @@ since the last bulletin, classifies dispatches by authority class
 (autonomous / human-approved / human-denied / policy-denied /
 council-escalated), summarizes dissent stats and IFY findings, pins the
 policy hashes seen and the ledger tip, signs the canonical body through the
-identity agent (Secure Enclave), and writes
+identity agent (Secure Enclave) when it is available (unsigned artifacts can
+be written when it is unreachable), and writes
 `/var/lib/bad_apple/bulletins/oversight-<stamp>.json`. Cursor state:
 `bulletins/.cursor` (line count — append-only ledger). It also runs the
 key-ceremony check: every bulletin run records `observed`/`rotated` events
@@ -801,9 +803,11 @@ target/release/badapple "disable private mode"
 
 ## Neural Engine brain (second brain on separate silicon)
 
-A Qwen3-4B converted natively (Rust → MIL protobuf → `xcrun coremlc`, no
-Python/coremltools) into 36 stateful layer shards + 4 vocab-head shards,
-resident on the ANE beside the MLX/GPU 7B. Background work routes to it;
+The shipped 4B ANE brain (manifest-configurable) is converted with
+`badapple-aneconvert` (no Python/coremltools; the current converter delegates
+MIL generation to `coyote/layer.cy`) into 36 stateful layer shards + 4
+vocab-head shards, resident on the ANE beside the active MLX/GPU brain
+(shipped default `mlx-community/Qwen3-8B-4bit`). Background work routes to it;
 chat stays on the GPU.
 
 ```bash
@@ -826,8 +830,9 @@ BADAPPLE_ANE_COMPUTE_UNITS=ane cargo test --test ane_brain_perf --release -- --n
   (falls back to GPU when not ready), `auto` (GPU when loaded, else ANE).
   ANE answers land in the ledger as `brain_route`. `runtime_status` → `ane_brain`.
 - Admission: shard weights + `BADAPPLE_ANE_RESERVE_MB` (512) must be
-  reclaimable; until the 7B loads it also holds 4.5 GiB for it (chat brain
-  first). A 7B load failure drops that hold so the ANE becomes the fallback.
+  reclaimable; until the active GPU brain loads it also holds a 4.5 GiB
+  reservation for it (chat brain first). A GPU brain load failure drops that
+  hold so the ANE becomes the fallback.
   Critical memory pressure unloads it. Only `badapple-engine` loads it.
 - The bridge keeps exactly one resident copy: a slow-but-working compute-unit
   candidate is taken as-is. Holding two ~8 GB candidates OOM'd a 16 GB Mac.
@@ -1163,8 +1168,8 @@ cargo clippy --release
   from the web.
 - `curious_self_improve` is a native tool that runs a bounded self-check (cert suite, doctor, output firewall, git status, and source TODO/FIXME/HACK/XXX scan) and writes a proposal note to `~/.bad_apple/notes/proposed_patches/`. Trigger it with `target/release/badapple "curious check"`.
 - Curious autopilot: it is wired to the same toggle as autopilot. When autopilot is on, the engine runs `curious_self_improve` on a loop. Set the interval in seconds with `BADAPPLE_CURIOUS_INTERVAL` (default 3600; 0 disables). `BADAPPLE_CURIOUS_IDLE_SECONDS` (default 900) gates each pass on user inactivity — the 14B pass evicts the user's prefix cache, so Curious only runs when the owner is away.
-- Tool prompts are now generated in plain English with a concrete `<tool_call>` example for each relevant tool, and the executor recognizes common 7B-model misnames (e.g. `add_output_firewall_pattern` -> `update_output_firewall`, `run_diagnostics` -> `self_audit`).
-- Self-introspection tools: `self_history` (tails `ledger.jsonl`, `~/.bad_apple/ify/findings.jsonl`, and `badapple strategy list`; args `source`/`limit`/`filter`) and `system_inventory` (hardware/storage/power/processes/logs/thermal via bounded subprocesses; serials/UUIDs stripped) are read-only and approval-free in `policy.yaml`. Like `self_audit`, they also run deterministically on user phrases (`wantsIntrospection` in `BadAppleEngine.swift` — "what happened", "your history", "system inventory", "what's running"), then the model voices the records in first person; this bypasses flaky 7B `<tool_call>` emission for unfamiliar tool names.
+- Tool prompts are now generated in plain English with a concrete `<tool_call>` example for each relevant tool, and the executor recognizes common small-model tool-name misnames (e.g. `add_output_firewall_pattern` -> `update_output_firewall`, `run_diagnostics` -> `self_audit`).
+- Self-introspection tools: `self_history` (tails `ledger.jsonl`, `~/.bad_apple/ify/findings.jsonl`, and `badapple strategy list`; args `source`/`limit`/`filter`) and `system_inventory` (hardware/storage/power/processes/logs/thermal via bounded subprocesses; serials/UUIDs stripped) are read-only and approval-free in `policy.yaml`. Like `self_audit`, they also run deterministically on user phrases (`wantsIntrospection` in `BadAppleEngine.swift` — "what happened", "your history", "system inventory", "what's running"), then the model voices the records in first person; this bypasses flaky local `<tool_call>` emission for unfamiliar tool names.
 - Ambient context is injected as `Your senses (live ambient state ...)` so the model attributes screen/hearing/thermal lines to its own perception rather than anonymous data.
 - Approval-tier responses (`tier: "approval"`) are never stored in the semantic cache — otherwise an identical re-ask replays a stale one-time approval ID. The cache file is `/var/lib/bad_apple/semantic_cache.json`; stale entries can be pruned by filtering the JSON list.
 - `capabilities` tool (`BadAppleTools.swift`): self-model report enumerating senses (hearing/thermal/vision/speech freshness), memory stores, integrity layer, tool surface, and kill-switch state — all read from live files/sockets. Deterministic trigger: `wantsIntrospection` phrases like "organ status", "sense status", "capabilities report". Generic "what can you do" stays with `metaResponse`.
@@ -1276,7 +1281,7 @@ cargo clippy --release
   - `GET/POST /workshop/personas`, `GET/DELETE /workshop/personas/:id`.
   - `GET/POST /workshop/custom_tools`, `GET/DELETE /workshop/custom_tools/:id`, `POST /workshop/custom_tools/:id/run`.
   - `GET/POST /mcp_servers`, `GET /mcp_registry` as compatibility aliases for `/mcp/servers`.
-- Automatic local fact extraction: `POST /memory/facts/extract` with `text` or `path` (path must be inside home, `/tmp`, `/var/tmp`, or the workspace). The local 7B model extracts JSON `subject-predicate-object` triples and they are appended to `/var/lib/bad_apple/memory_graph/facts.json`.
+- Automatic local fact extraction: `POST /memory/facts/extract` with `text` or `path` (path must be inside home, `/tmp`, `/var/tmp`, or the workspace). The local main GPU model extracts JSON `subject-predicate-object` triples and they are appended to `/var/lib/bad_apple/memory_graph/facts.json`.
 - `POST /memory/facts/index` walks a directory up to depth 4 and 50 text files and extracts facts from each.
 - Persona Workshop saves to `~/.bad_apple/personas.json` and seeds from `personas.json` in the repo. The engine reloads personas before switching, so new workshop personas are active immediately.
 - Custom Tool Workshop saves declarative shell / AppleScript / macOS Shortcut definitions to `~/.bad_apple/custom_tools.json` and runs them with argument interpolation (`{{1}}`, `{{2}}`, ...).
@@ -1398,7 +1403,7 @@ cargo clippy --release
   currently available.
 - Benchmarking is available via `target/release/badapple --benchmark` and the
   `--json` streaming output. Use `BADAPPLE_FAST_TIER` to compare the 0.5B fast
-  tier against the main 7B or 9B model.
+  tier against the main GPU model (shipped default Qwen3-8B-4bit).
 - Metrics captured per query: latency, token count, decode tok/s, tier, and
   `draft_accept_pct`. Results print as a comparison table and can be saved as JSON.
   (`target/release/badapple`) or on `PATH`. Each query has a 120 s timeout.

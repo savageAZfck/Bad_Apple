@@ -10,8 +10,9 @@ basic elliptic-curve math.
 1. **Hash-chained ledger** (`AuditLedger` in the Swift security module, always on unless
    private mode is enabled). Every query, tool call, cache hit, and response
    is appended to `/var/lib/bad_apple/ledger.jsonl` with each entry's hash
-   depending on the previous entry's hash. Editing or deleting any entry
-   breaks every hash after it.
+   depending on the previous entry's hash (HMAC-SHA256 when a SLICKS key
+   exists, plain SHA-256 otherwise). Editing or deleting any entry breaks
+   every hash after it.
 
    **Limitation:** a hash chain alone only proves *internal consistency*. An
    attacker with write access to the ledger file (root, or a compromised
@@ -31,18 +32,12 @@ basic elliptic-curve math.
    A checkpoint is a snapshot: it vouches for the chain *up to that point*,
    signed at a specific time, by a specific device.
 
-3. **Standalone verifier** (`tools/verify-ledger`). Imports nothing from
-   Bad Apple's codebase — only a small P-256 signature implementation. You do not
-   need Bad Apple installed, running, or trusted to use it. Point it at an
-   exported `ledger.jsonl` and (optionally) `ledger_checkpoint.json`:
-
-   ```bash
-   target/release/verify-ledger /path/to/ledger.jsonl \
-       --checkpoint /path/to/ledger_checkpoint.json
-   ```
-
-   It reports the exact line where tampering occurred, if any, and whether
-   the checkpoint's signature is valid against the recomputed chain tip.
+3. **Independent verification** via `badapple export-proof`, which bundles the
+   sovereign ledger (`ledger.sovereign.jsonl`), its Secure Enclave-signed
+   checkpoint, and verification instructions. The sealed segments verify
+   without any key material using the published `sovereign_ledger` crate or the
+   zero-dependency JS verifier (`README.md`); `badapple --doctor` and
+   `badapple cert` verify the local chain.
 
 ## What this setup can and cannot prove
 
@@ -75,23 +70,22 @@ actually needs.
 
 ## Practical usage
 
-The ledger checkpoint, chain verification, and certification tools are being
-ported to Rust and are not currently available from the command line. In the
-meantime, the ledger files can be inspected directly and
-`target/release/badapple --doctor` reports socket/process health.
+The current command-line proof tools are installed with Bad Apple:
 
 ```bash
-# Sign a checkpoint of the current ledger state (do this before handing off
-# a ledger for review, or on a schedule).
-# target/release/badapple audit checkpoint     # coming soon
+# Verify the ledger chain, checkpoints, and certification checks.
+target/release/badapple --doctor
+target/release/badapple cert
 
-# Ask the live daemon to verify the chain (convenience path).
-# target/release/badapple audit verify         # coming soon
+# Re-verify and harden the ledger, or re-sign checkpoints only.
+target/release/badapple-sovereign
+target/release/badapple-sovereign --checkpoint
 
-# Independently verify without trusting the daemon at all.
-# target/release/verify-ledger /var/lib/bad_apple/ledger.jsonl \
-#     --checkpoint /var/lib/bad_apple/ledger_checkpoint.json
+# Export a self-contained proof bundle (sovereign ledger + checkpoint + instructions).
+target/release/badapple export-proof [dir]
 
-# Also exercised automatically by the air-gap certification suite:
-# target/release/cert-suite                      # coming soon
+# Verify a Tri-Brain ledger tail.
+target/release/badapple tribrain verify-ledger --tail 2
 ```
+
+Checkpoints are signed through the identity agent when it is available; the certificate suite checks 21 items (process-scoped external-socket check; five mesh checks are no-ops without the `coyote-sys` feature).

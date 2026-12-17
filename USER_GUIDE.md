@@ -48,9 +48,10 @@ installer prints this note when it runs.
 ("organs" = her rule-checking programs that sit between a request and the
 brain — classify, policy, consent. You never have to touch them.)
 
-**Network access:** the only outbound traffic is model downloads from
-HuggingFace (on by default, turnable-off — see **Turning downloads off**) plus
-the release check when you ask for an update. There is no telemetry, no
+**Network access:** by default the only outbound traffic is model downloads
+from HuggingFace (on by default, turnable-off — see **Turning downloads off**)
+plus the release check when you ask for an update. Optional P2P/mesh sync and
+fleet beacon send data only when you enable them. There is no telemetry, no
 analytics, no phone-home.
 
 **Verify it yourself** (for technical users): the release zip is cosign-signed
@@ -159,14 +160,17 @@ Some actions need your yes, not just your request. Approvals arrive two ways:
 
 What triggers them: shell commands, AppleScript, Shortcuts, writing files,
 memory writes, document indexing, screen capture, and memory consolidation.
-Reads outside her file jail are simply denied (no approval possible — hard
-boundary). That is the system working, not a bug.
+If you turn on autopilot, all non-kill tools are approved without asking
+(shipped default is off). Reads outside her file jail are simply denied (no
+approval possible — hard boundary). That is the system working, not a bug.
 
 ## Models
 
-She ships with a main brain (a ~5 GB model file) that fits any modern Apple
-Silicon Mac. Bigger brains exist in the catalog — the Models page greys out
-anything your RAM cannot hold, so you cannot pick a model that will not fit.
+She ships with `mlx-community/Qwen3-8B-4bit` as the default main brain (about
+4.7 GB) that fits any modern Apple Silicon Mac. The catalog runs from 0.5B
+through 671B; the Models page greys out anything your RAM cannot hold, so you
+cannot pick a model that will not fit, and `mesh-brain` can split a model
+across Macs when its layer count is at least the number of hosts.
 
 To switch: menu bar → **GPU Brain Model**, or Dashboard → Models → Switch, or
 `badapple model list` then `badapple model use <model-id>`.

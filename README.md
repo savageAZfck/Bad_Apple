@@ -145,7 +145,7 @@ bar — with the parts a creature needs, not just the parts a demo needs:
 | **Immune system** | IFY watchdog — learns baselines, files approval-gated findings; brakes, never steers |
 | **Flight recorder** | `badapple-tape` — bounded forensic ring + signed incident bundles |
 | **Conscience** | 14-seat Council of Minds votes on every gated action, votes journaled |
-| **Governance** | Consent registry, certified erasure, subject vault, provenance manifest, constitutional amendments, signed oversight bulletins |
+| **Governance** | Consent registry, certified erasure, subject vault, provenance manifest, constitutional amendments, oversight bulletins (signed when identity agent is available) |
 | **Hands** | Files, shell, AppleScript, Shortcuts, mail/calendar/reminders, local MCP tools — all under per-tool policy |
 | **X-ray eyes** | `badapple-dissect` — pure-Rust Mach-O inspection: slices, dylibs, imports, entitlements, strings, update diffs |
 | **Diplomacy** | `badapple-treaty` — scoped consent treaties; `badapple-hansard` — bicameral ratification; `badapple-potlatch` — inter-organism debt ledger |
@@ -214,7 +214,7 @@ against live subsystem state — nothing is scripted.
 | `badapple tribrain verify-ledger --tail 2` | Verify `brain_route` ledger tail |
 | `badapple ify status` | Watchdog phase, baseline, findings |
 | `badapple tape status` | Flight-recorder ring: frames, head hash, incidents |
-| `badapple bulletin` | Signed oversight bulletin over new ledger entries |
+| `badapple bulletin` | Oversight bulletin over new ledger entries (signed when identity agent is available) |
 
 `export-proof` bundles the sovereign ledger (`ledger.sovereign.jsonl`), its
 Secure Enclave-signed checkpoint, and verification instructions. The sealed
@@ -304,7 +304,7 @@ badapple CLI / menu bar / voice / dashboard (127.0.0.1:8787)
    └─ Air-gap certification self-audit
               │
               ▼
-   badapple-tts  (native AVSpeechSynthesizer)
+   badapple-tts  (native TTS server; Piper voice, AVSpeech fallback)
 
 Independent verification & oversight:
    badapple-sovereign · badapple-respawn · badapple-tape · badapple-bulletin

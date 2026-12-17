@@ -10,39 +10,28 @@ SLICKS is the local authentication protocol. It ensures that only code running o
 
 ### 1.1 Identity
 
-- The client and daemon each hold a SLICKS key pair stored in the device keychain.
-- The daemon's public key is pinned at install time.
-- The client proves possession of its private key in the handshake.
+- **SLICKS v1** uses a shared secret (at least 128 bits) stored at `/var/lib/bad_apple/slicks.key` (or `BADAPPLE_SLICKS_KEY_PATH`).
+- **SLICKS v2** uses a per-device P-256 key pair in the Secure Enclave via the identity agent; the daemon public key is pinned through a TOFU trust store at `/var/lib/bad_apple/keys/daemon.pub`.
+- The client proves possession of the shared secret (v1 HMAC) or its P-256 key (v2 ECDSA) in the challenge-response handshake.
 
 ### 1.2 Handshake (one-shot per connection)
 
 ```json
 {
   "type": "hello",
-  "version": "slicks/1.0",
+  "version": 1,
   "timestamp_ms": 1724371200000,
-  "client_nonce": "<16 random bytes, base64>",
-  "client_pubkey": "<base64 public key>",
-  "signature": "<signature of (version|timestamp_ms|client_nonce|client_pubkey)>"
+  "client_nonce": "<32 random bytes, 64 hex chars>"
 }
 ```
 
-The daemon responds with:
-
-```json
-{
-  "type": "hello",
-  "version": "slicks/1.0",
-  "server_nonce": "<16 random bytes, base64>",
-  "signature": "<signature of (client_nonce|server_nonce)>"
-}
-```
+The daemon responds with a `challenge` frame containing `server_nonce` and an HMAC-SHA256 `proof`; the client sends an `execute` frame with `max_new_tokens`, `SHA256(prompt)`, and its HMAC proof. SLICKS v2 uses the same flow with `version: 2`, a `client_pubkey`, and ECDSA P-256 signatures (see `docs/SLICKS_PROTOCOL.md`).
 
 ### 1.3 Transport
 
-- After the handshake, all frames are length-prefixed JSON lines over a Unix domain socket.
-- The socket path is `/var/run/badapple/substrate_mlx.sock` by default.
-- No TCP listener is permitted in a certified bare-metal build.
+- Frames are newline-delimited JSON over a Unix domain socket, max 1 MiB per frame.
+- Socket paths: `/var/run/badapple/substrate.sock` (gatekeeper) and `/var/run/badapple/substrate_mlx.sock` (MLX daemon), mode 0o660.
+- The shipped default has no TCP listeners; WAN/P2P/mesh listeners exist only under opt-in switches and are outside the certified default posture.
 
 ---
 
@@ -158,29 +147,32 @@ The ledger is a JSON-Lines file where every line is an entry and every entry is 
 
 ```json
 {
-  "timestamp": "2026-08-22T23:00:00Z",
-  "event": "tool_execute",
+  "ts": "2026-08-22T23:00:00Z",
+  "type": "tool_call",
   "data": {"tool": "write_file", "args": {"filename": "note.txt"}},
-  "previous_hash": "sha256-of-previous-entry",
-  "hash": "sha256-of-this-entry"
+  "prev_hash": "hash-of-previous-entry",
+  "hash": "keyed-hmac-or-sha256-of-this-entry"
 }
 ```
 
 ### 4.2 Hash computation
 
 ```text
-payload = canonical_json({
-    "timestamp": entry.timestamp,
-    "event": entry.event,
-    "data": entry.data,
-    "previous_hash": entry.previous_hash,
+body = canonical_json({
+    "ts": entry.ts,
+    "type": entry.type,
+    "data": redacted(entry.data),
+    "prev_hash": entry.prev_hash,
 })
-entry.hash = sha256(payload).to_hex()
+entry.hash = HMAC-SHA256(slicks_key, body).to_hex()   # if a SLICKS key exists
+            = SHA256(body).to_hex()                    # otherwise
 ```
+
+Canonical JSON uses sorted keys and UTF-8. Secrets and PII are redacted before hashing.
 
 ### 4.3 Genesis
 
-The first entry's `previous_hash` is the SHA-256 of the genesis string `bad-apple-genesis-v1`.
+The first entry's `prev_hash` is the SHA-256 of the genesis string `bad-apple-genesis-v1`.
 
 ---
 
@@ -228,8 +220,8 @@ A bare-metal AGI OS build must pass the air-gap certification suite.
 
 ### 7.1 Required checks
 
-1. No external network sockets held by badapple processes.
-2. No TCP listeners; only Unix sockets.
+1. No external network sockets held by badapple-named processes (process-scoped check).
+2. No TCP listeners in the default posture (WAN/P2P/mesh are opt-in).
 3. A valid `policy.yaml` is loaded.
 4. The audit ledger hash chain is intact (if present).
 5. No unredacted secret patterns in logs or data.
@@ -239,9 +231,7 @@ A bare-metal AGI OS build must pass the air-gap certification suite.
 ### 7.2 Running the suite
 
 ```bash
-# The certification suite is being ported to Rust and is not currently available
-# from the command line. Run `target/release/badapple --doctor` for a socket/process
-# health report in the meantime.
+target/release/badapple cert
 ```
 
-Root is preferred for full socket/process visibility, but many checks run unprivileged.
+The suite runs 21 checks and exits non-zero on failure. The external-socket check only inspects processes whose command line contains `badapple`, `bad_apple`, or `Bad Apple.app`; five mesh checks are no-ops unless built with `coyote-sys`.
