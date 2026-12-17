@@ -170,13 +170,19 @@ fn findings_chain_detects_rewrite() {
 fn executed_checks_fail_closed_on_jail_violations() {
     // A spec that validates cleanly but whose check target is moved out of
     // jail between validation and execution must still fail, not pass.
-    let s = spec(
-        "gen.late_jail",
-        r#"{"kind":"file_present","path":"/var/lib/bad_apple/does_not_exist_xyz"}"#,
-    );
+    let dir = PathBuf::from("/tmp").join(format!("ba_stress_late_jail_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let target = dir.join("does_not_exist_xyz");
+    let check = serde_json::json!({
+        "kind": "file_present",
+        "path": target.to_string_lossy(),
+    })
+    .to_string();
+    let s = spec("gen.late_jail", &check);
     generated::validate_spec(&s).unwrap(); // parent dir resolves; file absent is fine
     let result = run_probe_spec(s);
     assert!(!result.mitigated, "absent required file must be a finding");
+    let _ = std::fs::remove_dir_all(&dir);
 }
 
 #[test]
