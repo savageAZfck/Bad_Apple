@@ -1,8 +1,10 @@
 # Bad Apple Architecture Substrate // ANE Brain Performance Benchmark
 
 This directory holds the in-process Apple Neural Engine (ANE) Qwen3-4B CoreML
-benchmark and the acquisition pipeline for the local model artifacts.  It
-implements the **Bad Apple** zero-copy, ANE-sharded cognitive substrate.
+benchmark fixture and the acquisition pipeline for the local model artifacts
+(the shipped 4B ANE brain is manifest-configurable; the converter reads model
+dimensions from `config.json` and supports Qwen3 and Gemma3). It implements
+the **Bad Apple** zero-copy, ANE-sharded cognitive substrate.
 
 ## Bad Apple 36-shard stateful FP16 layer strategy
 
@@ -17,8 +19,8 @@ is passed as `BADAPPLE_ANE_MODEL`.
 
 ## Quick start
 
-For the current Qwen3-4B substrate, convert a local GGUF through the
-repository-local pipeline (see Conversion pipeline below).
+For the default Qwen3-4B fixture, convert a HuggingFace safetensors checkpoint
+with `badapple-aneconvert` (see Conversion pipeline below).
 
 For a quick legacy benchmark, place a pre-converted Qwen2.5-3B artifact in
 `artifacts/` (see `Model artifacts` below) and run:
@@ -36,7 +38,7 @@ cargo test --release --test ane_brain_perf -- --nocapture
 The benchmark discovers models in `artifacts/` in this priority order:
 
 1. `qwen3b_ane_shards/` — locally converted Qwen3-4B FP16/INT8 sharded
-   artifacts (current production substrate: 36 FP16 layer shards, four INT8
+   artifacts (default ANE fixture: 36 FP16 layer shards, four INT8
    LM-head shards, and a ~742 MB FP16 embedding table).
 2. `qwen3b_ane/` — `darkmaniac7/TokForge-Qwen2.5-3B-CoreML-ANE-INT8`
    (legacy stateful, per-block INT8).
@@ -54,7 +56,7 @@ The `ane_core` Swift bridge (`BadAppleANECore`) requests
 `MLComputePlan` to report the fraction of operations that were actually placed
 on the ANE.  A 4-bit per-block/palettized model often fails ANE specialization
 and falls back to CPU/GPU, which is reflected in the report.  The Qwen3-4B
-production substrate uses per-layer FP16 transformer blocks; the LM heads are
+fixture uses per-layer FP16 transformer blocks; the LM heads are
 quantized to INT8 per block.  The monolithic `darkmaniac7` INT8 artifact
 triggered an ANECompiler `EXC_BAD_ACCESS` on the validation host, so it is
 retained only as a reference.  The per-layer sharded pipeline below avoids that
@@ -64,14 +66,16 @@ scoring.
 
 ## Conversion pipeline
 
-The repository-local converter accepts a GGUF source and writes every layer as
-an independently resumable stateful shard. Each conversion and compilation
-runs in its own subprocess, and `conversion_manifest.json` is updated after
-every successful stage without deleting prior attempts.
+`badapple-aneconvert` converts a HuggingFace safetensors checkpoint (reading
+`config.json` for dimensions) into sharded, stateful CoreML artifacts with no
+Python or coremltools. The current converter delegates MIL generation to the
+native `coyote/layer.cy` program. It supports Qwen3 and Gemma3, accepts FP16
+(default), int8, or int4 weights, emits CoreML8/spec v9 for decode and
+CoreML9/spec v10 for prefill, and uses explicit attention (not fused SDPA).
+Each layer shard is compiled with `coremlc`, and `conversion_manifest.json`
+records the result.
 
-The conversion pipeline is being ported to a native Swift/Rust
-toolchain and is not currently available from the command line. Pre-converted
-artifacts can be placed in `artifacts/` and validated with:
+Pre-converted artifacts can be placed in `artifacts/` and validated with:
 
 ```bash
 # Audit all compiled compute plans and run a stateful shard prediction.

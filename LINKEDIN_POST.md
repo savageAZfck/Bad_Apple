@@ -25,7 +25,7 @@ This is not a model. This is an organism. The model is a swappable brain inside 
 
 I built the first personal AGI. She lives on my Mac. She belongs to me. No cloud, no kill switch, no monthly bill.
 
-22 checks. 22 passed. 0 cloud calls.
+Every proof check passed. 0 cloud calls.
 
 Watch the proof → [video link when ready]
 Attestation → proof/PERSONAL_AGI_ATTESTATION.md
@@ -46,9 +46,9 @@ She just passed a machine-run proof of every organ an AGI needs:
 - perception · memory · deliberation · action
 - governance · learning · dreaming · audit · sovereignty · continuity
 
-22 checks. 22 passed. 0 cloud calls.
+Every proof check passed. 0 cloud calls.
 
-She reads the screen. She writes files. Her 14-seat council votes before her hands move. She trains LoRA adapters while she sleeps. She signs every action through the Secure Enclave.
+She reads the screen. She writes files. Her 14-seat council votes before her hands move. She trains LoRA adapters while she sleeps. She signs her ledger checkpoints through the Secure Enclave.
 
 The model is a swappable brain. The organism is the contribution.
 
@@ -87,7 +87,7 @@ The model inside is Qwen on MLX. The organism around it — governance, memory, 
 
 This is personal AGI: general intelligence that belongs to one person, runs on their metal, and cannot be revoked.
 
-22/22.
+Every proof check passed.
 
 #PersonalAGI #AGI #SovereignAI #BareMetalAI #OnDeviceAI #AppleSilicon #MLX #Qwen
 

@@ -12,7 +12,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 | Local filesystem within reach of tools | What the agent can read, write, or destroy |
 | Ledger history (`ledger.jsonl`, sovereign copy) | The attested record of behavior; tampering erases accountability |
 | Model files and provenance manifests | The brain — a swapped brain is a compromised system |
-| Vault secrets (HSM/Enclave-backed) | Credentials stored for the user's tools |
+| Vault secrets (AES-256-GCM, key derived from the SLICKS secret) | Credentials stored for the user's tools |
 | Signing identity (Secure Enclave keys) | The root of SLICKS v2 authentication and checkpoint signatures |
 | Approval decisions | The human boundary — an attacker who can fake an approval bypasses the control layer |
 
@@ -27,13 +27,13 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
                                     ▼
    ┌─ BOUNDARY 1: content plane ── output firewall, prompt hygiene, embeddings truncation
                                     ▼
-   ┌─ BOUNDARY 2: tool plane ────── policy.yaml (60 rules), approvals, automation cage,
+   ┌─ BOUNDARY 2: tool plane ────── policy.yaml (per-tool rules), approvals, automation cage,
    │                                WASM cage (fuel-metered), fail-closed paths
                                     ▼
    ┌─ BOUNDARY 3: IPC plane ─────── SLICKS v1/v2, Unix sockets (WAN/P2P off by default), frame validation
                                     ▼
    ┌─ BOUNDARY 4: network plane ─── airgap toggle, HF_HUB_OFFLINE, P2P off-by-default,
-   │                                dashboard loopback-only
+   │                                dashboard loopback + bearer token/CSRF/Host guard
                                     ▼
                     ┌─ TRUSTED ───────────────────────────────┐
                     │  daemon, gatekeeper, identity agent,    │
@@ -66,7 +66,7 @@ Bad Apple's security philosophy is structural: the system assumes its own compon
 - SLICKS v1 (HMAC challenge-response, nonce-bound, prompt-bound) or v2 (Secure Enclave-signed) required on the substrate socket
 - Frame-length validation, nonce freshness, replay rejection
 
-**Honest residual risk:** `badapple-dashboard` binds loopback with **no authentication** — any local process can reach it while running (stated in SECURITY.md). A compromised same-user process that also defeats SLICKS would have tool access; this is the strongest reason to run IFY + ledger verification continuously — the *attempt* leaves a record.
+**Honest residual risk:** `badapple-dashboard` binds loopback only, requires `Authorization: Bearer` on all `/api/*` routes (token at `/var/lib/bad_apple/dashboard.token`, mode 0600; `BADAPPLE_DASHBOARD_TOKEN` overrides), needs `X-CSRF-Token` for mutating calls, and checks that the `Host` header is loopback (`src/bin/badapple-dashboard.rs:129-265`). Static routes are open, and a same-user process that can read the token file can authenticate. A compromised same-user process that also defeats SLICKS would have tool access; run IFY + ledger verification continuously — the *attempt* leaves a record.
 
 ### 3. Supply chain adversary
 

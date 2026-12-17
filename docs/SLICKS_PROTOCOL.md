@@ -113,7 +113,7 @@ When v2 is used, the gatekeeper acts as a transparent proxy:
 1. Receives client Hello, forwards to MLX daemon
 2. Receives MLX Challenge, forwards to client
 3. Receives client Execute, validates prompt and max_tokens, forwards to MLX
-4. Streams MLX response frames back to client with automation cage post-processing
+4. Streams MLX response frames back to client; the automation cage, WASM cage, and output firewall apply to the final `Done` text (streamed `Token` frames pass through unchanged there)
 
 The gatekeeper does not hold a Secure Enclave key — the end-to-end authentication is between the client and the MLX daemon. The gatekeeper enforces request validation (validate_request) before forwarding.
 

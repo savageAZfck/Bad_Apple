@@ -25,7 +25,7 @@ Bad Apple is a local-first, sovereign AGI runtime. It runs entirely on the user'
 
 | Threat | Mitigation |
 |--------|------------|
-| Unauthorized dashboard access | `badapple-dashboard` binds to `127.0.0.1:8787` by default; no remote interface is exposed. P2P and dashboard are off by default for air-gap certification. |
+| Unauthorized dashboard access | `badapple-dashboard` binds to `127.0.0.1:8787` by default. All `/api/*` routes require `Authorization: Bearer` with the token at `/var/lib/bad_apple/dashboard.token` (mode 0600; `BADAPPLE_DASHBOARD_TOKEN` overrides), mutating calls also require `X-CSRF-Token`, and the `Host` header must be loopback (`src/bin/badapple-dashboard.rs:129-265`). P2P is off by default. |
 | Tool sandbox escape | The policy engine enforces per-tool allowlists, timeouts, output limits, and approval rules. Filesystem tools run through the `automation_cage` (`openat`/`O_NOFOLLOW`). Untrusted synthesis runs in the `wasm_cage` with bounded fuel, memory, and output. |
 | Data exfiltration | `HF_HUB_OFFLINE=1` is set in the daemon plist. No cloud APIs are called during normal operation. P2P and MCP are off by default. |
 | Resource exhaustion | The Swift `MemoryGovernor` polls macOS memory pressure and purges optional models. Rust UMA reservations and `policy.yaml` limits bound tool execution. The `wasm_cage` refuses oversized modules and halts on fuel exhaustion. |
@@ -67,7 +67,7 @@ Report vulnerabilities via GitHub private security advisory on the repository, o
 ## Known limitations
 
 - The runtime runs as the user who starts it and has the same filesystem permissions. It does not use macOS sandbox entitlements.
-- The `badapple-dashboard` HTTP server has no authentication. Any local process on the machine can access `http://127.0.0.1:8787` while the dashboard is running.
+- The `badapple-dashboard` HTTP server binds loopback only and requires `Authorization: Bearer` on all `/api/*` routes (token at `/var/lib/bad_apple/dashboard.token`, mode 0600; `BADAPPLE_DASHBOARD_TOKEN` overrides). Mutating calls require `X-CSRF-Token`, and the `Host` header must be a loopback name. Static routes are open, and same-user processes that can read the token file can authenticate (`src/bin/badapple-dashboard.rs:129-265`).
 - The consumer release is unsigned and not notarized by default. Users must strip Gatekeeper quarantine manually for direct-download zips, or install via the Homebrew Cask which does this in `postflight`.
 - Model weights are downloaded once from Hugging Face at first use. The daemon is configured for offline mode after the initial cache is populated.
 - The app is not yet tested on a clean-machine VM. A notarized DMG is planned but not the default artifact.

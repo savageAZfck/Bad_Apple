@@ -101,7 +101,7 @@ Voice uses the main GPU brain (shipped default: Qwen3-8B-4bit). When fast tier i
 
 ## What Bad Apple can do
 
-Bad Apple is a private, on-device personal AGI for macOS. It runs an 8B Qwen 3 brain on Apple Silicon using MLX (code-level default: `mlx-community/Qwen3-8B-4bit`) — accelerated by an optional 0.5B draft and a reusable prompt-prefix KV cache — with other brains such as a 9B Qwen 3.5 switchable via the model registry. It answers questions, runs local tools, indexes files, watches conditions, holds standing orders, anticipates your calendar, guards the machine's perimeter, and speaks responses through a native AVFoundation TTS server. After the models are downloaded once, **no prompt, response, or action leaves the Mac**.
+Bad Apple is a private, on-device personal AGI for macOS. It runs an 8B Qwen 3 brain on Apple Silicon using MLX (code-level default: `mlx-community/Qwen3-8B-4bit`) — accelerated by an optional 0.5B draft and a reusable prompt-prefix KV cache — with other brains such as a 9B Qwen 3.5 switchable via the model registry. It answers questions, runs local tools, indexes files, watches conditions, holds standing orders, anticipates your calendar, guards the machine's perimeter, and speaks responses through a native TTS server (`badapple-tts`; default Piper voice, AVSpeech fallback). After the models are downloaded once, **no prompt, response, or action leaves the Mac**.
 
 When asked, it can say:
 
@@ -343,7 +343,7 @@ New flags:
 ## Security & Privacy
 
 - **Air-gapped at runtime**: no network calls for inference or actions
-- **Hardware-bound identity**: every client and the daemon prove themselves with SLICKS v2 (Secure Enclave ECDSA), with SLICKS v1 (HMAC-SHA256) as a fallback
+- **Hardware-bound identity**: clients and the daemon prove themselves with SLICKS v2 (Secure Enclave ECDSA) when the identity agent is running, with SLICKS v1 (HMAC-SHA256) as a fallback; internal helper sockets use SLICKS v1 HMAC
 - **Actor-isolated subsystems**: resources, circuit breakers, persona, workspace, P2P, MCP, cache, audit, model, and health run as supervised actors
 - **Fail-closed tools**: `write_file` is restricted to `notes_dir` when `policy.yaml` sets it (shipped policy sets `~/.bad_apple/notes`); other writes stay inside the path jail (`$HOME`, `/tmp`, `/var/tmp`, workspace). Shell/AppleScript calls are allowlisted/gated (`BadAppleTools.swift:2079,2304-2309,3766-3801`, `policy.yaml:72-75`)
 - **Local-only audio**: TTS happens on-device

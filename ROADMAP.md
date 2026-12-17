@@ -11,7 +11,7 @@ This is a living list. Items are grouped by theme and roughly ordered from near-
 | Feature | Why it matters |
 |---|---|
 | **Sovereign Identity Token (SLICKS 2.0)** ✅ | Cryptographic proof that the assistant, the user, and every action all originated on this machine. Bind the assistant to the user's biometric / device key so she is *yours*, not a commodity model. |
-| **On-device key ceremony** ✅ | Generate and store all secrets (SLICKS, ledger, vault) in the Secure Enclave or SEP-backed keychain. No key material in userland. |
+| **On-device key ceremony** ✅ | Secure Enclave key for identity/checkpoint signing; SLICKS, ledger, and vault keys stay local (env/file-backed) rather than all in the Secure Enclave. |
 | **Air-gapped boot & model provenance** | Verify every downloaded model with signed hashes and a local attestation chain. Know exactly what code is running and that it never phoned home. |
 | **Self-hosting model registry** | Cache, compress, and version every model locally. One-click import of MLX-compatible weights from Hugging Face without leaving the Mac. |
 
@@ -90,7 +90,7 @@ This is a living list. Items are grouped by theme and roughly ordered from near-
 |---|---|
 | **The Bare-Metal AI OS Manifesto** ✅ | A public document defining what a sovereign cognitive OS promises — shipped as `MANIFESTO.md`. |
 | **Reference architecture & protocol specs** ✅ | Open descriptions of SLICKS, the cage, the audit ledger, and the persona protocol — shipped (`docs/SLICKS_PROTOCOL.md`, `docs/LEDGER_FORMAT.md`, `ARCHITECTURE.md`). |
-| **Certification / self-test suite** ✅ | Automated tests that prove a given build is air-gapped, does not call network, and redacts secrets — shipped as the 22-check `badapple cert` suite + `personal_agi_proof.sh`. |
+| **Certification / self-test suite** ✅ | Automated tests that prove a given build is air-gapped, does not call network, and redacts secrets — shipped as the 21-check `badapple cert` suite (process-scoped socket check; mesh checks are feature-gated) + `personal_agi_proof.sh`. |
 | **Model & data portability** | Export your assistant's memory, personas, and fine-tuned adapters as a self-contained archive you can move to another machine. |
 
 ---

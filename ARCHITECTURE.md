@@ -28,7 +28,7 @@ This document describes the current structure, data flow, and invariants of the 
 │  ├── `badapple-mcp` — Model Context Protocol server (off by default)        │
 │  ├── `badapple-p2p` — encrypted P2P model/message sync (off by default)     │
 │  ├── `badapple-supervisor` — health and restart budget monitor               │
-│  ├── `badapple-dashboard` — web Control Center (off by default)              │
+│  ├── `badapple-dashboard` — Control Center (loopback; /api token+CSRF guarded) │
 │  └── `badapple-identity` + `badapple-identity-agent` — SLICKS v2 identity    │
 └───────────────────────────┬─────────────────────────────────────────────────┘
                             │ Unix socket: /var/run/badapple/substrate_mlx.sock
@@ -70,7 +70,7 @@ Core runtime (`src/`):
 - `metal_uma.rs` — Metal UMA buffer and safetensors utilities.
 - `tensor_brain.rs` — Candle transformer trunk, BPE tokenization, and embedding utilities.
 - `strategy_library.rs` — redb-backed durable strategy cache.
-- `vault.rs` — Secure key-value store.
+- `vault.rs` — AES-256-GCM local vault keyed from the SLICKS secret.
 - `workspace_watcher.rs` — FSEvents workspace watcher.
 - `red_team/` — Adversarial self-test probes for SLICKS, cage, P2P, policy, and WASM.
 - `metrics.rs` / `benchmark.rs` / `ane_core.rs` / `scavenger.rs` / `arena.rs` — telemetry, benchmarks, ANE/CoreML artifacts, file scavenger, and allocator utilities.
