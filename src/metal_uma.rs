@@ -570,32 +570,49 @@ mod tests {
     #[test]
     fn uma_vs_vec_copy_latency() {
         const ELEM_COUNT: usize = 2048 * 500;
+        const SAMPLES: usize = 5;
         let mut buf = UmaBuffer::<f64>::new(ELEM_COUNT).expect("Metal device needed for this test");
         let mut vec = vec![0.0_f64; ELEM_COUNT];
         let src = vec![1.0_f64; ELEM_COUNT];
 
-        let uma_us = {
+        // Warm both buffers so first-touch page faults are not measured.
+        buf.as_mut_slice().copy_from_slice(&src);
+        vec.copy_from_slice(&src);
+
+        let mut uma_us = u64::MAX;
+        let mut vec_us = u64::MAX;
+        for _ in 0..SAMPLES {
             let start = Instant::now();
             buf.as_mut_slice().copy_from_slice(&src);
-            start.elapsed().as_micros() as u64
-        };
+            uma_us = uma_us.min(start.elapsed().as_micros() as u64);
 
-        let vec_us = {
             let start = Instant::now();
             vec.copy_from_slice(&src);
-            start.elapsed().as_micros() as u64
-        };
+            vec_us = vec_us.min(start.elapsed().as_micros() as u64);
+        }
 
-        eprintln!("[uma_vs_vec] uma={uma_us} µs vec={vec_us} µs");
+        eprintln!("[uma_vs_vec] best uma={uma_us} µs vec={vec_us} µs over {SAMPLES} samples");
 
         assert_eq!(buf.as_slice(), &src[..]);
         assert_eq!(&vec[..], &src[..]);
 
-        // The UMA copy should be in the same ballpark as a normal `memcpy`.
-        // Give it a 3x ceiling to account for first-touch / page-fault noise.
-        assert!(
-            uma_us < vec_us * 3,
-            "UMA copy {uma_us} µs was more than 3x slower than Vec copy {vec_us} µs"
-        );
+        // Guest VMs expose a paravirtual Metal device whose shared-memory
+        // writes are much slower than host RAM; the ratio is only meaningful
+        // on real Apple Silicon.
+        let in_vm = std::process::Command::new("sysctl")
+            .args(["-n", "kern.hv_vmm_present"])
+            .output()
+            .ok()
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "1")
+            .unwrap_or(false);
+        if in_vm {
+            eprintln!("virtual machine detected; skipping UMA/Vec ratio assertion");
+        } else {
+            // The UMA copy should be in the same ballpark as a normal `memcpy`.
+            assert!(
+                uma_us < vec_us * 3,
+                "UMA copy {uma_us} µs was more than 3x slower than Vec copy {vec_us} µs"
+            );
+        }
     }
 }

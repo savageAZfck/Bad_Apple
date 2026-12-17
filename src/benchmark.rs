@@ -341,6 +341,9 @@ sha2 = "0.11"
             let output = std::process::Command::new("cargo")
                 .arg("check")
                 .current_dir(&base)
+                .arg("--color")
+                .arg("never")
+                .env("CARGO_TERM_COLOR", "never")
                 .arg("--quiet")
                 .arg("--offline")
                 .output();

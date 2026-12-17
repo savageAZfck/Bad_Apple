@@ -308,7 +308,8 @@ impl RustSynthesizer {
     /// rewrites the source tokens heuristically.  This is the self-healing
     /// primitive used in the multi-episode compiler loop.
     pub fn repair(&mut self, source: &str, diagnostics: &str) -> String {
-        let diag_lower = diagnostics.to_lowercase();
+        let clean_diag = Self::strip_ansi(diagnostics);
+        let diag_lower = clean_diag.to_lowercase();
         let mut repaired = source.to_string();
 
         // Missing `tokio::main` attribute on `async fn main`.
@@ -350,7 +351,7 @@ impl RustSynthesizer {
             || diag_lower.contains("expected semicolon")
             || diag_lower.contains("expected `;`, found")
         {
-            let error_lines = Self::parse_cargo_error_lines(diagnostics);
+            let error_lines = Self::parse_cargo_error_lines(&clean_diag);
             let mut owned: Vec<String> = repaired
                 .lines()
                 .map(std::string::ToString::to_string)
@@ -380,6 +381,26 @@ impl RustSynthesizer {
         }
 
         repaired
+    }
+
+    /// Remove ANSI SGR/CSI escape sequences so colored compiler output parses
+    /// the same way as plain output.
+    fn strip_ansi(input: &str) -> String {
+        let mut out = String::with_capacity(input.len());
+        let mut chars = input.chars().peekable();
+        while let Some(c) = chars.next() {
+            if c == '\x1b' && chars.peek() == Some(&'[') {
+                chars.next();
+                for n in chars.by_ref() {
+                    if ('@'..='~').contains(&n) {
+                        break;
+                    }
+                }
+            } else {
+                out.push(c);
+            }
+        }
+        out
     }
 
     /// Parse `cargo` diagnostics of the form `--> src/main.rs:LINE:COL` and
