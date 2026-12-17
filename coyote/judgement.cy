@@ -41,8 +41,12 @@ host det fn jdg(o: {str: Json}, k: str) -> str {
 host fn seat_addr() -> str { return "127.0.0.1:9710"; }
 
 host fn seat_secret() -> str cap fs {
-    let raw = read_file("/var/lib/bad_apple/slicks.key");
-    return trim(raw);
+    var raw = env_get("BADAPPLE_SLICKS_SECRET");
+    if raw != "" { return trim(raw); }
+    var path = env_get("BADAPPLE_SLICKS_KEY_PATH");
+    if path == "" { path = "/var/lib/bad_apple/slicks.key"; }
+    if !fs_exists(path) { return ""; }
+    return trim(read_file(path));
 }
 
 // judge_action_ex — judgement with the substrate's stated reason attached:
