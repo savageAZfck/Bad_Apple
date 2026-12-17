@@ -35,12 +35,6 @@ jobs:
         run: cargo clippy --release -- -D warnings
       - name: Cargo build
         run: cargo build --release
-      - name: Cargo test
-        run: cargo test --release
-      - name: Cargo audit
-        run: |
-          cargo install cargo-audit
-          cargo audit
       - name: Build apple bridge (identity binary)
         run: bash src/platform/apple_bridge/build_apple_bridge.sh
       - name: Run install test
@@ -50,6 +44,14 @@ jobs:
           cargo build --release
           BADAPPLE_NO_SIGN=1 src/platform/apple_desktop/build_bad_apple_menu_bar.sh
           tests/test_clean_install.sh
+      # Runs after the app build because cert_suite checks for the Swift
+      # `badapple-engine` daemon that build_bad_apple_menu_bar.sh emits.
+      - name: Cargo test
+        run: cargo test --release
+      - name: Cargo audit
+        run: |
+          cargo install cargo-audit
+          cargo audit
       - name: Swift inference self-test
         working-directory: src/platform/apple_desktop/MLXInference
         run: swift run -c release BadAppleMLXSelfTest
