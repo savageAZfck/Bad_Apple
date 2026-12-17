@@ -5,6 +5,7 @@ Bad Apple-specific native extern layer, kept in this repo instead of
 
 - `plugin.rs` — `COYOTE_PLUGIN_SRC` entry point.
 - `mind.rs` — `mind_*` extern bindings (resident substrate over SLICKS).
+- `tribrain.rs` — `coyote-apple tribrain` command (Bad Apple tri-brain receipts).
 - `substrate.rs` — SLICKS Unix-socket client.
 - `../coyote/mind.cy` — `.cy` declarations for `import "mind"`.
 - `mind_probe.cy` — live-substrate probe.
