@@ -447,7 +447,7 @@ fn weight_const(
     if weight_bits() == 8 {
         let (q, s) = quantize_q8_rows(fp16, shape[0] as usize);
         let mut scale_shape = vec![shape[0]];
-        scale_shape.extend(std::iter::repeat(1).take(shape.len() - 1));
+        scale_shape.extend(std::iter::repeat_n(1, shape.len() - 1));
         let qoff = wb.put(&format!("{name}_q8"), DType::Int8, shape, &q);
         let soff = wb.put(&format!("{name}_scale"), DType::Fp16, &scale_shape, &s);
         blk.konst_q8(name, WEIGHTS_NAME, qoff, soff, shape)
@@ -1405,6 +1405,7 @@ fn emit_probe(
     Err(format!("unknown probe stage {stage}"))
 }
 
+#[allow(clippy::too_many_arguments)]
 fn finish_probe(
     pkg_dir: &Path,
     out_dir: &Path,
@@ -1456,7 +1457,7 @@ fn finish_probe(
         is_state: false,
     }];
     let meta = ModelMeta::new(SPEC_VERSION, OPSET);
-    let spec = encode_model(&inputs, &outputs, &[], &blk, &fn_inputs, &meta);
+    let spec = encode_model(&inputs, &outputs, &[], blk, &fn_inputs, &meta);
     let weights = wb.finish();
     write_mlpackage(pkg_dir, &spec, Some(&weights)).map_err(|e| e.to_string())?;
     Ok((

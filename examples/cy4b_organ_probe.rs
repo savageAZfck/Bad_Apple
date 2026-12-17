@@ -11,10 +11,9 @@ use bad_apple::ane_core::{AneCore, AneCoreConfig};
 use std::path::PathBuf;
 
 fn main() {
-    let manifest = PathBuf::from(
-        std::env::var("CY4B_MANIFEST")
-            .unwrap_or_else(|_| "/Users/adamclark/cy4b/d14b_cy_shards/conversion_manifest.json".into()),
-    );
+    let manifest = PathBuf::from(std::env::var("CY4B_MANIFEST").unwrap_or_else(|_| {
+        "/Users/adamclark/cy4b/d14b_cy_shards/conversion_manifest.json".into()
+    }));
     let tokenizer = PathBuf::from(
         std::env::var("CY4B_TOKENIZER")
             .unwrap_or_else(|_| "/Users/adamclark/cy4b/d14b_cy_shards/tokenizer.json".into()),

@@ -159,7 +159,7 @@ objc2-metal = "0.3.2"
 hf-chat-template = "1.0.0"
 ureq = "3.4"
 urlencoding = "2.1"
-zip = { version = "8.6", default-features = false, features = ["deflate"] }
+zip = { version = "9.3", default-features = false, features = ["deflate"] }
 sovereign_ledger = "0.3.3"
 respawned = "0.4.1"
 flight_tape = "0.1.6"
@@ -197,5 +197,4 @@ mil_compile = { git = "https://github.com/savageAZfck/mil_spec" }
 opt-level = 3
 codegen-units = 1
 lto = true
-panic = "abort"
 strip = "debuginfo"

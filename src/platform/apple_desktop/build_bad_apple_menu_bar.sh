@@ -90,8 +90,13 @@ fi
 # Provision the Piper runtime the TTS server shells out to. The install is
 # native-only apart from this one exception: Piper ships no macOS standalone
 # build, and the server discovers the binary at this venv path first.
+# CI sets BADAPPLE_SKIP_VOICE_PROVISION=1 to build the app without pulling the
+# multi-GB voice toolchain and model downloads (the clean-install test does not
+# exercise speech).
 PIPER_VENV="${HOME}/.local/share/badapple/venv"
-if ! "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper, transformers" >/dev/null 2>&1; then
+if [[ "${BADAPPLE_SKIP_VOICE_PROVISION:-0}" == "1" ]]; then
+    echo "Skipping voice provisioning (BADAPPLE_SKIP_VOICE_PROVISION=1)."
+elif ! "${PIPER_VENV}/bin/python3" -c "import kokoro_onnx, piper, transformers" >/dev/null 2>&1; then
     echo "Provisioning Piper/Kokoro runtime (${PIPER_VENV})..."
     # Kokoro's onnxruntime needs Python >= 3.10; the system python3 may be
     # older (Command Line Tools ships 3.9). Prefer a newer interpreter,
@@ -117,7 +122,9 @@ KOKORO_DIR="${HOME}/.local/share/badapple/kokoro"
 KOKORO_MODEL_SHA256="f3a290d384fbb27966d462905c71a46cef9e5fd00516b40df32a0b4afe77ac96"
 KOKORO_VOICES_SHA256="bca610b8308e8d99f32e6fe4197e7ec01679264efed0cac9140fe9c29f1fbf7d"
 mkdir -p "${KOKORO_DIR}"
-if [[ ! -f "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" || "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" | awk '{print $1}')" != "${KOKORO_MODEL_SHA256}" ]]; then
+if [[ "${BADAPPLE_SKIP_VOICE_PROVISION:-0}" == "1" ]]; then
+    : # voice assets skipped in CI
+elif [[ ! -f "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" || "$(shasum -a 256 "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" | awk '{print $1}')" != "${KOKORO_MODEL_SHA256}" ]]; then
     echo "Fetching Kokoro model..."
     curl -fL --retry 3 -o "${KOKORO_DIR}/kokoro-v1.0.fp16.onnx" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/kokoro-v1.0.fp16.onnx"
     curl -fL --retry 3 -o "${KOKORO_DIR}/voices-v1.0.bin" "https://github.com/thewh1teagle/kokoro-onnx/releases/download/model-files-v1.1/voices-v1.0.bin"
@@ -129,7 +136,9 @@ fi
 # Parler-TTS mini model (described-voice engine), revision-pinned.
 PARLER_DIR="${HOME}/.local/share/badapple/parler/parler-tts-mini-v1"
 PARLER_REVISION="0392b9451a601e528fd863bbb0598431fee810d9"
-if [[ ! -f "${PARLER_DIR}/config.json" ]]; then
+if [[ "${BADAPPLE_SKIP_VOICE_PROVISION:-0}" == "1" ]]; then
+    : # voice assets skipped in CI
+elif [[ ! -f "${PARLER_DIR}/config.json" ]]; then
     echo "Fetching Parler-TTS model..."
     "${PIPER_VENV}/bin/huggingface-cli" download parler-tts/parler-tts-mini-v1 --revision "${PARLER_REVISION}" --local-dir "${PARLER_DIR}"
 fi
@@ -140,7 +149,9 @@ fi
 PIPER_VOICE_CACHE="${HOME}/.cache/badapple/piper-voices/en_US-amy-medium"
 PIPER_VOICE_SHA256="b3a6e47b57b8c7fbe6a0ce2518161a50f59a9cdd8a50835c02cb02bdd6206c18"
 mkdir -p "${PIPER_VOICE_CACHE}"
-if [[ ! -f "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" || "$(shasum -a 256 "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" | awk '{print $1}')" != "${PIPER_VOICE_SHA256}" ]]; then
+if [[ "${BADAPPLE_SKIP_VOICE_PROVISION:-0}" == "1" ]]; then
+    : # voice assets skipped in CI
+elif [[ ! -f "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" || "$(shasum -a 256 "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" | awk '{print $1}')" != "${PIPER_VOICE_SHA256}" ]]; then
     echo "Fetching Piper voice en_US-amy-medium..."
     curl -fL --retry 3 -o "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx" "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx"
     curl -fL --retry 3 -o "${PIPER_VOICE_CACHE}/en_US-amy-medium.onnx.json" "https://huggingface.co/rhasspy/piper-voices/resolve/v1.0.0/en/en_US/amy/medium/en_US-amy-medium.onnx.json"
@@ -408,7 +419,7 @@ install -d "${CONTENTS_DIR}/Resources"
 install -d "${CONTENTS_DIR}/Resources/voices"
 if [[ -d "${REPO_ROOT}/voices" ]]; then
     install -m 644 "${REPO_ROOT}/voices"/*.onnx* "${CONTENTS_DIR}/Resources/voices/" 2>/dev/null || true
-else
+elif [[ "${BADAPPLE_SKIP_VOICE_PROVISION:-0}" != "1" ]]; then
     install -m 644 "${PIPER_VOICE_CACHE}"/*.onnx* "${CONTENTS_DIR}/Resources/voices/"
 fi
 # Bundle the web dashboard (Control Center) and its static assets.

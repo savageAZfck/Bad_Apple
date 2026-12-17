@@ -911,8 +911,10 @@ pub fn vstep(host: &str, hidden: &[u8], shape: &[usize], dtype: &str) -> Result<
     }
     if !payload.is_empty() {
         return Ok(payload
-            .chunks_exact(4)
-            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| i32::from_le_bytes(*c))
             .collect());
     }
     Ok(resp.token.map(|t| vec![t as i32]).unwrap_or_default())
@@ -972,23 +974,23 @@ fn normalize_hidden(dtype: &str, payload: &[u8]) -> Result<Vec<u8>> {
     match dtype {
         "float16" => Ok(payload.to_vec()),
         "float32" => {
-            if payload.len() % 4 != 0 {
+            if !payload.len().is_multiple_of(4) {
                 bail!("f32 payload not multiple of 4");
             }
             let mut out = Vec::with_capacity(payload.len() / 2);
-            for c in payload.chunks_exact(4) {
-                let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+            for c in payload.as_chunks::<4>().0 {
+                let v = f32::from_le_bytes(*c);
                 out.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
             }
             Ok(out)
         }
         "bfloat16" => {
-            if payload.len() % 2 != 0 {
+            if !payload.len().is_multiple_of(2) {
                 bail!("bf16 payload not multiple of 2");
             }
             let mut out = Vec::with_capacity(payload.len());
-            for c in payload.chunks_exact(2) {
-                let v = half::bf16::from_bits(u16::from_le_bytes([c[0], c[1]]));
+            for c in payload.as_chunks::<2>().0 {
+                let v = half::bf16::from_bits(u16::from_le_bytes(*c));
                 out.extend_from_slice(&half::f16::from_f32(v.to_f32()).to_le_bytes());
             }
             Ok(out)

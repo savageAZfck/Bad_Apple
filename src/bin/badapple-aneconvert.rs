@@ -156,7 +156,7 @@ impl Cfg {
     }
 }
 
-/// Gemma RMSNorm: out = x̂ · (1 + w) — fold the +1 into stored fp16 weights.
+// Gemma RMSNorm: out = x̂ · (1 + w) — fold the +1 into stored fp16 weights.
 
 // ======== weight table assembled per layer ========
 // WeightBin (in-memory weight.bin v2 builder) comes from mil_spec.

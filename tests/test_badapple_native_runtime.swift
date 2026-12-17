@@ -72,6 +72,8 @@ enum BadAppleNativeRuntimeTests {
 
     private static func testMemoryReservations() async {
         let runtime = BadAppleNativeRuntime()
+        await runtime.setSafetyReservation(0)
+        await runtime.setVisionReservation(0)
         await runtime.setVRAMBudget(16)
         expect(await runtime.reserveModelMemory("main", bytes: 8) == nil, "first model reserves its measured bytes")
         expect(await runtime.reserveModelMemory("fast", bytes: 9) != nil, "second model cannot exceed the shared budget")
