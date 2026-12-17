@@ -68,8 +68,8 @@ Core runtime (`src/`):
 - `mcp.rs` / `mcp_marketplace.rs` — Model Context Protocol server and local marketplace.
 - `mesh_sync.rs` / `p2p_crypto.rs` / `p2p_model.rs` / `protocol.rs` — Encrypted P2P mesh, model transfer, and signed engram fabric.
 - `metal_uma.rs` — Metal UMA buffer and safetensors utilities.
-- `tensor_brain.rs` — BPE tokenization and embedding utilities.
-- `strategy_library.rs` — Sled-backed durable strategy cache.
+- `tensor_brain.rs` — Candle transformer trunk, BPE tokenization, and embedding utilities.
+- `strategy_library.rs` — redb-backed durable strategy cache.
 - `vault.rs` — Secure key-value store.
 - `workspace_watcher.rs` — FSEvents workspace watcher.
 - `red_team/` — Adversarial self-test probes for SLICKS, cage, P2P, policy, and WASM.
@@ -93,8 +93,8 @@ Binaries (`src/bin/`):
 1. The user sends a prompt through the `badapple` CLI or the menu bar.
 2. The Rust CLI SLICKS-authenticates to the `gatekeeper` and forwards to `badapple-engine` over the Unix socket.
 3. The Swift daemon loads the active model, merges `prompt.txt`, persona, and workspace context, then streams a response.
-4. If the model emits a `<tool_call>`, `BadAppleTools` enforces `policy.yaml` limits and asks for approval for destructive tools unless autopilot is enabled. Gated actions are first deliberated by `BadAppleCouncil`: all 14 seats vote on an encoded action feature vector, and under autopilot a passed vote executes while a failed or contested vote escalates to a human approval proposal. Every deliberation is journaled as a `council_deliberation` ledger event.
-5. Filesystem and shell tools run through the `automation_cage` (`openat`/`O_NOFOLLOW`).
+4. If the model emits a `<tool_call>`, `BadAppleTools` enforces `policy.yaml` limits and asks for approval for destructive tools unless autopilot is enabled (autopilot approves all non-kill tools without prompting, `BadAppleTools.swift:2274-2279`; shipped policy defaults autopilot false). Gated actions are first deliberated by `BadAppleCouncil`: all 14 seats vote on an encoded action feature vector, and under autopilot a passed vote executes while a failed or contested vote escalates to a human approval proposal. Every deliberation is journaled as a `council_deliberation` ledger event.
+5. Filesystem tools run through the `automation_cage` (`openat`/`O_NOFOLLOW`); shell and AppleScript calls are gated by policy and approvals.
 6. Untrusted tool synthesis runs in the `wasm_cage` with bounded fuel, memory, and output.
 7. Every query, tool call, cache hit, and response is appended to the hash-chained audit ledger (`/var/lib/bad_apple/ledger.jsonl`).
 8. Optional P2P sync can sync personas, prompts, and model manifests over the encrypted mesh when enabled.

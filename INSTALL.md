@@ -6,10 +6,11 @@ Bad Apple runs entirely on your Mac. **No Apple Developer ID is required.** The 
 
 - macOS 26.0 or later (macOS 26 beta/Sonoma+ for `FoundationModels`)
 - Apple Silicon Mac (M1 or newer)
-- **8 GB of unified memory minimum; 16 GB is comfortable.** The 7B model uses
-  about 4 GB at peak, plus whatever macOS and other apps need. Larger models
-  (32B/70B) need more. Keep at least 40 GB free for the OS, model cache, and
-  swap.
+- **8 GB of unified memory minimum; 16 GB is comfortable.** The shipped
+  `Qwen3-8B-4bit` default uses about 4.7 GB at peak, plus whatever macOS and
+  other apps need. Larger models (32B/70B and up to the 671B registry profile)
+  need more memory or `mesh-brain` layer splitting. Keep at least 40 GB free
+  for the OS, model cache, and swap.
 - Model weights cached locally (the first download can be several GB)
 
 For building from source only:
@@ -88,7 +89,7 @@ This makes Bad Apple start at login and restart after a crash.
 
 ## First launch
 
-After the platform installer finishes, wait about 45 seconds for the 7B MLX model and embedding model to load. Check the log:
+After the platform installer finishes, wait about 45 seconds for the default `Qwen3-8B-4bit` MLX model and embedding model to load. Check the log:
 
 ```bash
 tail -n 20 /var/log/bad_apple_mlx_server.log
@@ -153,7 +154,7 @@ This:
 
 ## Using larger models
 
-Bad Apple can load any MLX-compatible model. The default is a 7B Qwen 2.5 Coder 4-bit; the 9B Qwen 3.5 is switchable. For 32B models, reduce the KV-cache budget to avoid unified-memory pressure:
+Bad Apple can load any MLX-compatible model. The code and shipped default is `mlx-community/Qwen3-8B-4bit`; the 9B Qwen 3.5 and registry profiles up to 671B are switchable. For 32B models, reduce the KV-cache budget to avoid unified-memory pressure:
 
 ```bash
 # Ask Bad Apple to shrink the KV cache before switching

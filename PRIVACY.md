@@ -16,7 +16,7 @@ Bad Apple is a **cloudless, on-device** cognitive runtime. This policy explains 
 | Transformer weights | `state.safetensors`, `sapient_agi_soul_*.safetensors` | Loaded into process memory at runtime. |
 | Connectome / memory graph | `state.connectome`, `state.json` | Persisted memory-mapped structures. |
 | Identity journal | `bad_apple_state.json`, `bad_apple_state*.json` | 10,000-entry durable narrative identity. |
-| Learned skills & strategies | `strategy_db/` Sled store | Caches proven tool blueprints and reliability scores. |
+| Learned skills & strategies | `strategy_db/` redb store | Caches proven tool blueprints and reliability scores. |
 | Curriculum | `curriculum/*.txt` | User-provided training text. |
 | Wild workspace | `wild_workspace/` | Watched directory for unsupervised ingestion. |
 | Telemetry / metrics | `metrics.jsonl`, `bad_apple.log` | Local logs and dashboard feed. |

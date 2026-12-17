@@ -2,7 +2,7 @@
 
 ## What it is
 
-Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. It runs an 8B Qwen 3 brain as the shipped launchd default (code-level default: 7B Qwen 2.5 Coder) — accelerated by a resident 0.5B speculative draft and a reusable prompt-prefix KV cache — with a 9B Qwen 3.5 general model and other weights switchable via the model registry, all on Apple Silicon using MLX. It answers questions, runs local tools, indexes your files, watches conditions you set, holds standing orders, anticipates your calendar, speaks responses through a native TTS server, and can shard a single large model layer-range across peer Macs over an encrypted mesh — all without sending prompts, responses, or actions to a cloud service after the initial model download.
+Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. It runs `mlx-community/Qwen3-8B-4bit` as the shipped launchd and code default — accelerated by an optional 0.5B draft and a reusable prompt-prefix KV cache — with other weights switchable via the model registry (profiles from 0.5B through 671B; memory admission picks what fits), all on Apple Silicon using MLX. The separate `tribrain` command runs the shipped 4B ANE + 8B GPU + lazy 14B GPU stack. It answers questions, runs local tools, indexes your files, watches conditions you set, holds standing orders, anticipates your calendar, speaks responses through a native TTS server, and can shard a single large model layer-range across peer Macs over an encrypted mesh — all without sending prompts, responses, or actions to a cloud service after the initial model download.
 
 ## How to install (consumer)
 
@@ -13,10 +13,10 @@ Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. 
 
 ## The pitch
 
-- **Air-gapped by default**: no prompt, no action, no memory leaves your Mac.
-- **Hardware-bound identity**: SLICKS v2 signs every client–daemon connection and P2P frame with the Apple Secure Enclave.
+- **Air-gapped by default**: no prompt, no action, no memory leaves your Mac; P2P, mesh, and network listeners are opt-in and off in the shipped stock posture.
+- **Hardware-bound identity**: SLICKS v2 uses Secure Enclave-signed challenge/response for client–daemon connections when the identity agent is running (SLICKS v1 HMAC fallback). Internal helper sockets use SLICKS v1 HMAC; P2P/mesh frames use HMAC-SHA256 authentication plus AES-256-GCM encryption with a shared key (`BadAppleIntent.swift:7-8`, `BadAppleShard.swift:98-144`, `p2p_crypto.rs:1-9,27-34`).
 - **Actor-ized OS**: resources, circuit breakers, persona, workspace, P2P, MCP, cache, audit, model, and health run as supervised actors.
-- **Two brains, one daemon**: a resident 0.5B draft accelerates the main GPU brain (speculative decoding + a reusable prompt-prefix KV cache, ~47% faster turns measured on the 7B tier); a 9B brain is available for heavier general reasoning (`badapple model use <ref>`).
+- **Swappable brains, one daemon**: the main GPU brain is selectable (shipped default `Qwen3-8B-4bit`; registry profiles 0.5B–671B, chosen by memory fit). An optional 0.5B draft and prompt-prefix KV cache accelerate it; a 9B model is available for heavier reasoning (`badapple model use <ref>`). The separate `tribrain` command runs the 4B ANE + 8B GPU + lazy 14B GPU stack.
 - **Persistent attention**: watchers monitor files, processes, text, and mail senders and can fire goals; standing orders and scheduled tasks run through the agent loop; calendar lookahead preps for upcoming events.
 - **Senses**: opt-in ambient hearing (on-device speech recognition), screen ocular, clipboard recall, and bounded meeting capture.
 - **Perimeter sentinel**: diffs launch-agent/persistence surfaces and network listeners; builds evidence trails for anomalies.
@@ -38,15 +38,15 @@ Bad Apple is a self-hosted, air-gapped personal AGI operating system for macOS. 
 | Target LLM (switchable) | `caiovicentino1/Qwen3.5-9B-HLWQ-MLX-4bit` | ~6.2 GB | Heavier general reasoning: `badapple model use <ref>` |
 | Fast tier | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Greetings, identity, time, simple math, deterministic queries |
 | Embeddings | `BAAI/bge-small-en-v1.5` | small | Local document / memory retrieval on CPU |
-| TTS voice | `en_US-amy-medium` (default) | small | Native neural speech on a local socket |
+| TTS voice | `Best` (default; resolves to first available Piper voice; bundled `en_US-amy-medium`) | small | Native speech on a local socket |
 
-All models are cached on disk after the first download. Nothing is re-downloaded at runtime.
+All models are cached on disk after the first download. Nothing is re-downloaded at runtime. The registry includes larger profiles up to 671B (380 GB), and `mesh-brain` can layer-split any model with `num_hidden_layers >= hosts` across Macs.
 
 ## Performance (live M-series Apple Silicon, 16 GB unified memory)
 
-### 7B Qwen 2.5 Coder (code default — measured)
+### 7B Qwen 2.5 Coder (`coder_7b` profile — measured, not current default)
 
-Live 7B numbers on a 16 GB Apple Silicon Mac after the v0.1.7 KV-cache, supervisor-health, and event-driven Curious self-repair fixes, measured once the model was warm and build pressure had settled. The shipped launchd default is now Qwen3-8B-4bit; these are representative of the 7B-class tier:
+Live 7B numbers on a 16 GB Apple Silicon Mac after the v0.1.7 KV-cache, supervisor-health, and event-driven Curious self-repair fixes, measured once the model was warm and build pressure had settled. The shipped launchd and code default is `Qwen3-8B-4bit`; these are representative of the `coder_7b` profile:
 
 | Prompt | Prompt tokens | First token | Tokens out | Decode t/s | Peak memory |
 |---|---|---|---:|---:|---:|
@@ -112,7 +112,7 @@ When asked, it should say:
 
 ### 1. Core AI
 1. Answer questions, explain, summarize, brainstorm, and write short notes
-2. Run a local Qwen3-8B brain (code default: 7B Qwen 2.5 Coder) with a resident 0.5B speculative draft on Apple Silicon; 9B Qwen 3.5 and other weights are switchable
+2. Run a local Qwen3-8B brain (`Qwen3-8B-4bit` default) with an optional 0.5B draft on Apple Silicon; 9B Qwen 3.5 and other weights through 671B are switchable
 3. Switch persona at runtime: `switch to cali`, `wicket`, `genz`, `drill`, `midwest`
 4. `switch to roast` or `--roast` for the drill persona
 5. `teach <line>` to store a custom quip
@@ -201,7 +201,7 @@ When asked, it should say:
 - Prompts and responses never leave the machine during normal use.
 - Tool actions (file search, AppleScript, app open) run locally.
 - Conversation history and user memory are stored locally, not synced.
-- Client-to-daemon traffic is over a Unix socket with SLICKS HMAC challenge/response.
+- Client-to-daemon traffic is over a Unix socket with SLICKS v2 Secure Enclave challenge/response when the identity agent is running, SLICKS v1 HMAC fallback otherwise; helper sockets use SLICKS v1 HMAC.
 - The launchd daemon runs as root and auto-restarts.
-- Output firewall blocks PII, secrets, and custom patterns.
-- Hash-chained audit ledger with redaction at `/var/lib/bad_apple/ledger.jsonl`, hardened daily into an independent HMAC-chained sovereign copy with Secure Enclave–signed checkpoints.
+- Output firewall blocks PII, secrets, and custom patterns: the daemon filters streamed chunks (`BadAppleEngine.swift:270-282`), and the gatekeeper applies its output firewall, automation cage, and WASM cage to final `Done` text (`src/bin/gatekeeper.rs:613-617,719-723`).
+- Hash-chained audit ledger with redaction at `/var/lib/bad_apple/ledger.jsonl` (HMAC-SHA256 when a SLICKS key exists, plain SHA-256 otherwise), hardened daily into an independent HMAC-chained sovereign copy with Secure Enclave–signed checkpoints. Signing of provenance, amendments, erasure certificates, and bulletins is conditional on the identity agent being reachable; unsigned artifacts can be written.

@@ -1,10 +1,14 @@
 # Mesh-Brain — one model, several Macs
 
 Bad Apple can split a single AI model across trusted Macs and run it as one
-brain. Each machine holds a slice of the model's layers. When you ask a
-question, the partial "thought" (a hidden activation) passes from machine to
-machine over an authenticated, AES-256-GCM encrypted link — once per token —
-until the last machine produces words.
+brain. Each machine holds a slice of the model's layers; non-layer weights
+(embeddings, final norm, head) are replicated on every rank, and tokenizer
+files go only to edge ranks (`src/mesh_brain.rs:204-228,279-302`;
+`coyote/mesh_brain.cy:246-260,436-446`). Any model with `num_hidden_layers >=
+hosts` can be planned (`src/mesh_brain.rs:78-170`; `coyote/mesh_brain.cy:93-120`).
+When you ask a question, the partial "thought" (a hidden activation) passes
+from machine to machine over an authenticated, AES-256-GCM encrypted link —
+once per token — until the last machine produces words.
 
 **Why:** a model that doesn't fit on your Mac might fit on your Mac *and* your
 friend's Mac. A maxed-out Studio already carries 671B alone — mesh-brain is
@@ -13,14 +17,19 @@ brain keeps thinking when a box drops out.
 
 ## The one rule
 
-Every rank must share the same key — at least 32 characters:
+Every rank must share the same key — at least 32 bytes/characters. The code
+checks `BADAPPLE_MESH_KEY` first, then `BADAPPLE_P2P_SECRET`, then
+`BADAPPLE_SLICKS_KEY_PATH` (default `/var/lib/bad_apple/slicks.key`)
+(`src/mesh_brain.rs:473-496`; `BadAppleShard.swift:133-144`;
+`coyote/mesh_brain.cy:462-475`).
 
 ```bash
 export BADAPPLE_MESH_KEY="some-long-secret-at-least-32-characters"
 ```
 
-Set it on every machine. Wrong key = rejected at the handshake. No key = no
-mesh. This key is also what encrypts the traffic, so keep it private.
+Set it on every machine. Wrong key = rejected at the handshake. No shared
+secret at all = no mesh. This key is also what encrypts the traffic (HMAC
+auth + AES-256-GCM on by default), so keep it private.
 
 ## Try it on one Mac (5 minutes)
 
