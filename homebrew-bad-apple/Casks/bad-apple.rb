@@ -1,7 +1,7 @@
 cask "bad-apple" do
-  version "1.0.0"
+  version "1.1.0"
   # Update this sha256 for each release. package_minimal_release.sh prints the final hash.
-  sha256 "ef02aeaf55bb3fe4787244f5613fab8d52eddaed9c540f43b3989f8bccf54e57"
+  sha256 "526b3691dae58f06781f54f3c122ce9361e82999fa078f7087773ac08b55dae4"
 
   url "https://github.com/savageAZfck/bad-apple-releases/releases/download/v#{version}/Bad_Apple-#{version}-unsigned.zip"
   name "Bad Apple"
