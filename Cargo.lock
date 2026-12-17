@@ -951,6 +951,7 @@ dependencies = [
 [[package]]
 name = "coyote-lang"
 version = "0.1.0"
+source = "git+https://github.com/savageAZfck/coyote?rev=3dd50b6d64e16421567d7c6f324f3e1872a4f56b#3dd50b6d64e16421567d7c6f324f3e1872a4f56b"
 dependencies = [
  "capstone",
  "flate2",
