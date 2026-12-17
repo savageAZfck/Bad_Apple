@@ -76,7 +76,7 @@ fn hmac_hex(key: &[u8], msg: &[u8]) -> String {
 }
 
 fn decode_hex(s: &str) -> Option<Vec<u8>> {
-    if s.len() < 2 || s.len() % 2 != 0 {
+    if s.len() < 2 || !s.len().is_multiple_of(2) {
         return None;
     }
     let mut out = Vec::with_capacity(s.len() / 2);
@@ -159,7 +159,10 @@ fn mesh_mode() -> String {
 
 fn ane_draft_enabled() -> bool {
     if let Ok(v) = std::env::var("BADAPPLE_ANE_DRAFT") {
-        return !matches!(v.trim().to_lowercase().as_str(), "0" | "false" | "off" | "no");
+        return !matches!(
+            v.trim().to_lowercase().as_str(),
+            "0" | "false" | "off" | "no"
+        );
     }
     !is_low_memory_host()
 }
@@ -195,7 +198,12 @@ fn mesh_start_lazy(mode: &str, draft: bool) -> Result<()> {
         "0".into()
     };
     let status = Command::new(&script)
-        .current_dir(script.parent().and_then(Path::parent).unwrap_or_else(|| Path::new(".")))
+        .current_dir(
+            script
+                .parent()
+                .and_then(Path::parent)
+                .unwrap_or_else(|| Path::new(".")),
+        )
         .env("BADAPPLE_MESH14_MODE", mode)
         .env("BADAPPLE_ANE_DRAFT", if draft { "1" } else { "0" })
         .env("BADAPPLE_SPEC_DRAFTS", spec_drafts)
@@ -214,7 +222,12 @@ fn mesh_stop_lazy() -> Result<()> {
     let script = mesh_script_path().context("locate tools/mesh14_up.sh")?;
     let status = Command::new(&script)
         .arg("--down")
-        .current_dir(script.parent().and_then(Path::parent).unwrap_or_else(|| Path::new(".")))
+        .current_dir(
+            script
+                .parent()
+                .and_then(Path::parent)
+                .unwrap_or_else(|| Path::new(".")),
+        )
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::inherit())
         .status()
@@ -234,12 +247,8 @@ fn mesh_stop_lazy() -> Result<()> {
 }
 
 fn mesh_ports_listening() -> bool {
-    port_of(&mesh_host())
-        .and_then(lsof_port_pid)
-        .is_some()
-        || port_of(&mesh_tail_host())
-            .and_then(lsof_port_pid)
-            .is_some()
+    port_of(&mesh_host()).and_then(lsof_port_pid).is_some()
+        || port_of(&mesh_tail_host()).and_then(lsof_port_pid).is_some()
 }
 
 // ---------------------------------------------------------------------------
@@ -386,6 +395,7 @@ fn append_ledger_event(ev_type: &str, data: Value) -> Result<Value> {
         .unwrap_or_else(|| PathBuf::from("ledger.lock"));
     let lock = OpenOptions::new()
         .create(true)
+        .truncate(false)
         .read(true)
         .write(true)
         .open(&lock_path)
@@ -430,8 +440,8 @@ fn append_brain_route(data: Value) -> Result<Value> {
 }
 
 fn verify_ledger_tail(path: &Path, tail: usize) -> Result<Value> {
-    let text = fs::read_to_string(path)
-        .with_context(|| format!("read ledger {}", path.display()))?;
+    let text =
+        fs::read_to_string(path).with_context(|| format!("read ledger {}", path.display()))?;
     let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
     let start = if tail == 0 || tail >= lines.len() {
         0
@@ -451,8 +461,8 @@ fn verify_ledger_tail(path: &Path, tail: usize) -> Result<Value> {
     let mut entries = 0usize;
     for (offset, line) in lines[start..].iter().enumerate() {
         let idx = start + offset + 1;
-        let v: Value = serde_json::from_str(line)
-            .with_context(|| format!("ledger line {idx}: bad json"))?;
+        let v: Value =
+            serde_json::from_str(line).with_context(|| format!("ledger line {idx}: bad json"))?;
         let got = v
             .get("hash")
             .and_then(Value::as_str)
@@ -559,9 +569,9 @@ impl Ane4Brain {
             embedding,
             inv_freq,
             position: 0,
-            attn: vec![masked; attn_rows * 2048.max(1)],
+            attn: vec![masked; attn_rows * 2048],
             attn_rows,
-            kv_mask: vec![0u16; 2048.max(1)],
+            kv_mask: vec![0u16; 2048],
             tokenizer,
             chat_template,
             qwen_chat_fallback,
@@ -581,12 +591,8 @@ impl Ane4Brain {
         self.position = 0;
         self.pipe.reset_state().context("reset ANE pipeline")?;
         let masked = half::f16::from_f32(-10000.0).to_bits();
-        for v in &mut self.attn {
-            *v = masked;
-        }
-        for v in &mut self.kv_mask {
-            *v = 0;
-        }
+        self.attn.fill(masked);
+        self.kv_mask.fill(0);
         self.pipe
             .set_shared("attn_mask", &self.attn)
             .context("set attn_mask")?;
@@ -719,7 +725,7 @@ impl Ane4Brain {
         }
         let limit = self.manifest.seq_len.saturating_sub(1).max(1);
         let start = ids.len().saturating_sub(limit);
-        let prompt_ids: Vec<u32> = ids[start..].iter().map(|&id| id).collect();
+        let prompt_ids: Vec<u32> = ids[start..].to_vec();
         self.reset()?;
         for &t in &prompt_ids[..prompt_ids.len() - 1] {
             self.step_token(t, false)?;
@@ -809,11 +815,19 @@ fn spec_summary_for_ledger(spec: &Value) -> Value {
     v
 }
 
-fn ping_rank_or_busy(host: &str, label: &str, rank: i64) -> Result<(i64, Option<usize>, Option<usize>)> {
+fn ping_rank_or_busy(
+    host: &str,
+    label: &str,
+    rank: i64,
+) -> Result<(i64, Option<usize>, Option<usize>)> {
     match crate::mesh_brain::ping(host) {
         Ok(v) => Ok(v),
         Err(err) => {
-            let port = host.rsplit(':').next().and_then(|p| p.parse::<u16>().ok()).unwrap_or(0);
+            let port = host
+                .rsplit(':')
+                .next()
+                .and_then(|p| p.parse::<u16>().ok())
+                .unwrap_or(0);
             if port != 0 && lsof_port_pid(port).is_some() {
                 eprintln!(
                     "[tribrain] {label} ping busy ({err}); port {port} is listening and owned by the mesh, continuing"
@@ -843,7 +857,9 @@ fn collect_eos_tokens(tokenizer: &Tokenizer, config: Option<&Value>) -> Vec<u32>
         for key in ["eos_token", "pad_token"] {
             let text = match cfg.get(key) {
                 Some(Value::String(s)) => Some(s.clone()),
-                Some(Value::Object(m)) => m.get("content").and_then(Value::as_str).map(String::from),
+                Some(Value::Object(m)) => {
+                    m.get("content").and_then(Value::as_str).map(String::from)
+                }
                 _ => None,
             };
             if let Some(s) = text {
@@ -899,7 +915,7 @@ fn compute_route(
     logits: &[f32],
     temp: f64,
     tau4: f64,
-    tau8: f64,
+    _tau8: f64,
     token: Option<usize>,
 ) -> Result<Value> {
     let lf: Vec<f64> = logits.iter().map(|&x| x as f64).collect();
@@ -971,7 +987,10 @@ fn call_8b(prompt: &str, max_tokens: usize, system: &str) -> Result<Call8bResult
     if let Some(text) = value.get("text").and_then(Value::as_str) {
         Ok(Call8bResult {
             text: text.trim().to_string(),
-            decode_tps: value.get("decode_tps").and_then(Value::as_f64).unwrap_or(0.0),
+            decode_tps: value
+                .get("decode_tps")
+                .and_then(Value::as_f64)
+                .unwrap_or(0.0),
             tokens: value.get("tokens").and_then(Value::as_u64).unwrap_or(0) as usize,
         })
     } else {
@@ -1052,8 +1071,14 @@ fn resolve_targets() -> Targets {
         })
         .into_iter()
         .collect::<Vec<_>>();
-    let p0 = port_of(&mesh_host()).and_then(lsof_port_pid).into_iter().collect();
-    let p1 = port_of(&mesh_tail_host()).and_then(lsof_port_pid).into_iter().collect();
+    let p0 = port_of(&mesh_host())
+        .and_then(lsof_port_pid)
+        .into_iter()
+        .collect();
+    let p1 = port_of(&mesh_tail_host())
+        .and_then(lsof_port_pid)
+        .into_iter()
+        .collect();
     Targets {
         brain1: vec![own],
         brain2: b2,
@@ -1114,12 +1139,7 @@ fn swap_used_bytes() -> u64 {
         let Some(rest) = s.split(key).nth(1) else {
             return 0;
         };
-        let Some(tok) = rest
-            .trim_start_matches('=')
-            .trim_start()
-            .split_whitespace()
-            .next()
-        else {
+        let Some(tok) = rest.trim_start_matches('=').split_whitespace().next() else {
             return 0;
         };
         let (num, mult) = match tok.chars().last() {
@@ -1235,11 +1255,8 @@ fn rolling_gate_measure(targets: &Targets, baseline_swap: u64) -> Value {
 }
 
 fn footprint_groups(targets: &Targets) -> (Value, u64) {
-    let group = |pids: &[u32]| -> u64 {
-        pids.iter()
-            .filter_map(|p| footprint_bytes(*p))
-            .sum::<u64>()
-    };
+    let group =
+        |pids: &[u32]| -> u64 { pids.iter().filter_map(|p| footprint_bytes(*p)).sum::<u64>() };
     let b1 = group(&targets.brain1);
     let b2 = group(&targets.brain2);
     let b3p = group(&targets.brain3_prefix);
@@ -1288,7 +1305,9 @@ fn memory_event(
 ) -> (Value, u64) {
     let rss = rss_groups(peak, targets);
     let (fp, fp_total) = footprint_override.unwrap_or_else(|| footprint_groups(targets));
-    let peak_total_rss = peak.peak_total_rss.max(rss["total_bytes"].as_u64().unwrap_or(0));
+    let peak_total_rss = peak
+        .peak_total_rss
+        .max(rss["total_bytes"].as_u64().unwrap_or(0));
     let total_pass = peak_total_rss <= TOTAL_LIMIT_BYTES && fp_total <= TOTAL_LIMIT_BYTES;
     // M3 gate semantics (same as coyote-apple's tribrain gate): measure
     // RSS_total + swap delta at the pre/post/final token-step checkpoints.
@@ -1306,8 +1325,8 @@ fn memory_event(
     } else {
         peak.peak_cortex_rss.saturating_add(sampled_swap_delta)
     };
-    let rolling_pass = gate_total <= ROLLING_LIMIT_BYTES
-        && rolling_gate["pass"].as_bool().unwrap_or(false);
+    let rolling_pass =
+        gate_total <= ROLLING_LIMIT_BYTES && rolling_gate["pass"].as_bool().unwrap_or(false);
     let val = json!({
         "watermark": {
             "peak_total_rss_bytes": peak_total_rss,
@@ -1478,7 +1497,9 @@ fn cmd_status(_args: &[String]) -> Result<()> {
 
 fn logits_entropy_temp(logits: &[f32], temp: f64) -> f64 {
     let lf: Vec<f64> = logits.iter().map(|&x| x as f64).collect();
-    let Ok(p) = softmax(&lf, temp) else { return 0.0 };
+    let Ok(p) = softmax(&lf, temp) else {
+        return 0.0;
+    };
     entropy(&p)
 }
 
@@ -1571,13 +1592,15 @@ fn cmd_probe(args: &[String]) -> Result<()> {
     if prompts.is_empty() {
         prompts.push("Say hello in one short sentence.".into());
     }
-    let k: usize = arg_opt(args, "--steps").and_then(|s| s.parse().ok()).unwrap_or(6);
+    let k: usize = arg_opt(args, "--steps")
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(6);
     let system = std::env::var("BADAPPLE_TRIBRAIN_SYSTEM_PROMPT")
         .unwrap_or_else(|_| DEFAULT_SYSTEM_PROMPT.to_string());
     let mut ane = Ane4Brain::load(&ane_dir()).context("load Brain 1 4B ANE")?;
     let mut rows = Vec::new();
     for prompt in prompts {
-        let mut probe = ane.probe(&prompt, Some(&system))?;
+        let probe = ane.probe(&prompt, Some(&system))?;
         let h0 = logits_entropy(&probe.logits);
         let mut sorted: Vec<(usize, f32)> = probe
             .logits
@@ -1628,7 +1651,10 @@ fn cmd_probe(args: &[String]) -> Result<()> {
             "steps": steps,
         }));
     }
-    println!("{}", serde_json::to_string_pretty(&json!({"load_ms": ane.load_ms, "rows": rows}))?);
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&json!({"load_ms": ane.load_ms, "rows": rows}))?
+    );
     Ok(())
 }
 
@@ -1762,9 +1788,7 @@ fn return_finish_reflex(
     let hard_route_s = hard_route["route"].as_str().unwrap_or("");
     eprintln!(
         "[tribrain] hard route={} free_energy={} entropy={}",
-        hard_route_s,
-        hard_route["brain1_4b"]["free_energy"],
-        hard_route["brain1_4b"]["entropy"]
+        hard_route_s, hard_route["brain1_4b"]["free_energy"], hard_route["brain1_4b"]["entropy"]
     );
     if hard_route_s != "14b" {
         bail!(
@@ -1827,8 +1851,6 @@ fn cmd_run(args: &[String]) -> Result<()> {
         .and_then(|s| s.parse().ok())
         .unwrap_or(0.024);
     let use_ledger = !flag(args, "--no-ledger");
-    let system = std::env::var("BADAPPLE_TRIBRAIN_SYSTEM_PROMPT")
-        .unwrap_or_else(|_| DEFAULT_SYSTEM_PROMPT.to_string());
 
     eprintln!("[tribrain] resolving targets and receipts...");
     let mode = mesh_mode();
@@ -1837,7 +1859,8 @@ fn cmd_run(args: &[String]) -> Result<()> {
     if targets.brain2.is_empty() {
         bail!("Brain 2 (8B GPU daemon) is not running (no PID on socket)");
     }
-    let brain3_awake_at_start = !targets.brain3_prefix.is_empty() || !targets.brain3_tail.is_empty();
+    let brain3_awake_at_start =
+        !targets.brain3_prefix.is_empty() || !targets.brain3_tail.is_empty();
     if brain3_awake_at_start {
         eprintln!("[tribrain] Brain 3 awake before reflex; stopping it for lazy lifecycle...");
         mesh_stop_lazy().context("stop pre-existing Brain 3")?;
@@ -1864,35 +1887,36 @@ fn cmd_run(args: &[String]) -> Result<()> {
     // e5rt keeps ~400 MB of ANE memory mapped until process exit, so the helper
     // exits before the hard escalation to keep the 16 GB envelope clean.
     eprintln!("[tribrain] starting Brain 1 (4B ANE, native e5rt) helper process...");
-    let helper = Command::new(
-        std::env::current_exe().context("resolve current badapple binary")?,
-    )
-    .arg("tribrain")
-    .arg("reflex")
-    .arg("--reflex-prompt")
-    .arg(&reflex_prompt)
-    .arg("--hard-prompt")
-    .arg(&hard_prompt)
-    .arg("--max-tokens")
-    .arg(max_tokens.to_string())
-    .arg("--draft-k")
-    .arg(draft_k.to_string())
-    .arg("--tau4")
-    .arg(tau4.to_string())
-    .arg("--tau8")
-    .arg(tau8.to_string())
-    .stdout(std::process::Stdio::piped())
-    .stderr(std::process::Stdio::inherit())
-    .output()
-    .context("run Brain 1 reflex helper")?;
+    let helper = Command::new(std::env::current_exe().context("resolve current badapple binary")?)
+        .arg("tribrain")
+        .arg("reflex")
+        .arg("--reflex-prompt")
+        .arg(&reflex_prompt)
+        .arg("--hard-prompt")
+        .arg(&hard_prompt)
+        .arg("--max-tokens")
+        .arg(max_tokens.to_string())
+        .arg("--draft-k")
+        .arg(draft_k.to_string())
+        .arg("--tau4")
+        .arg(tau4.to_string())
+        .arg("--tau8")
+        .arg(tau8.to_string())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::inherit())
+        .output()
+        .context("run Brain 1 reflex helper")?;
     if !helper.status.success() {
         bail!("Brain 1 reflex helper failed: {}", helper.status);
     }
-    let h: Value = serde_json::from_slice(&helper.stdout)
-        .context("parse Brain 1 reflex helper output")?;
+    let h: Value =
+        serde_json::from_slice(&helper.stdout).context("parse Brain 1 reflex helper output")?;
     let reflex_route = h["reflex_route"].clone();
     let route_s = h["reflex_route_s"].as_str().unwrap_or("").to_string();
-    let reflex_brain = h["reflex_brain"].as_str().unwrap_or("brain1_4b_ane").to_string();
+    let reflex_brain = h["reflex_brain"]
+        .as_str()
+        .unwrap_or("brain1_4b_ane")
+        .to_string();
     let reflex_output = h["reflex_output"].as_str().unwrap_or("").to_string();
     let reflex_tokens = h["reflex_tokens"].as_u64().unwrap_or(0) as usize;
     let reflex_wall_ms = h["reflex_wall_ms"].as_f64().unwrap_or(0.0);
@@ -1905,7 +1929,11 @@ fn cmd_run(args: &[String]) -> Result<()> {
     let hard_route_s = h["hard_route_s"].as_str().unwrap_or("").to_string();
     let local_draft_tokens: Vec<u32> = h["local_draft_tokens"]
         .as_array()
-        .map(|a| a.iter().filter_map(|v| v.as_u64().map(|x| x as u32)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_u64().map(|x| x as u32))
+                .collect()
+        })
         .unwrap_or_default();
     let local_draft_text = h["local_draft_text"].as_str().unwrap_or("").to_string();
     let b1_load_ms = h["b1_load_ms"].as_f64().unwrap_or(0.0);
@@ -1917,8 +1945,13 @@ fn cmd_run(args: &[String]) -> Result<()> {
     let pre_reflex_gate = rolling_gate_measure(&targets, baseline_swap);
     sample_peak(&targets, baseline_swap, &peak);
     let pre_reflex_peak = peak.lock().unwrap().clone();
-    let (reflex_mem, reflex_fp_total) =
-        memory_event(&targets, &pre_reflex_peak, baseline_swap, &pre_reflex_gate, None);
+    let (reflex_mem, reflex_fp_total) = memory_event(
+        &targets,
+        &pre_reflex_peak,
+        baseline_swap,
+        &pre_reflex_gate,
+        None,
+    );
     let reflex_event = json!({
         "schema": "badapple.tribrain.brain_route.v1",
         "phase": "reflex",
@@ -1993,7 +2026,13 @@ fn cmd_run(args: &[String]) -> Result<()> {
         "unloaded_before_brain3": brain2_unloaded_before_brain3,
     });
     if !unload_ok {
-        bail!("Brain 2 unload_model failed: {}", unload_result.err().map(|e| e.to_string()).unwrap_or_default());
+        bail!(
+            "Brain 2 unload_model failed: {}",
+            unload_result
+                .err()
+                .map(|e| e.to_string())
+                .unwrap_or_default()
+        );
     }
 
     let hard_brain = if mode == "full" {
@@ -2153,7 +2192,11 @@ fn cmd_run(args: &[String]) -> Result<()> {
     let brain3_tail_pid = targets.brain3_tail.first().copied();
     let new_log = read_log_from(&log_path, log_offset);
     let mut spec = parse_spec_cycles(&new_log);
-    spec["mode"] = json!(if mode == "full" { "serial_gpu_only" } else { "serial_split" });
+    spec["mode"] = json!(if mode == "full" {
+        "serial_gpu_only"
+    } else {
+        "serial_split"
+    });
     spec["topology"] = json!(mode);
     spec["serial_k"] = json!(1);
     spec["ane_draft_enabled"] = json!(ane_draft);
@@ -2246,13 +2289,15 @@ fn cmd_run(args: &[String]) -> Result<()> {
     let final_rolling_delta = swap_now.saturating_sub(rolling_baseline_swap);
     let final_mem_peak = PeakState {
         rss_by_pid: final_peak.rss_by_pid.clone(),
-        peak_total_rss: final_peak.peak_total_rss.max(final_peak.rss_by_pid.values().sum()),
+        peak_total_rss: final_peak
+            .peak_total_rss
+            .max(final_peak.rss_by_pid.values().sum()),
         peak_cortex_rss: final_peak.peak_cortex_rss.max(final_rss),
-        max_swap_delta: final_peak.max_swap_delta.max(swap_now.saturating_sub(baseline_swap)),
+        max_swap_delta: final_peak
+            .max_swap_delta
+            .max(swap_now.saturating_sub(baseline_swap)),
         rolling_baseline_swap: Some(rolling_baseline_swap),
-        max_rolling_swap_delta: final_peak
-            .max_rolling_swap_delta
-            .max(final_rolling_delta),
+        max_rolling_swap_delta: final_peak.max_rolling_swap_delta.max(final_rolling_delta),
         peak_rolling_total: final_peak
             .peak_rolling_total
             .max(final_rss.saturating_add(final_rolling_delta)),

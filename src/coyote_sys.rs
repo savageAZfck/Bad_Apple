@@ -320,7 +320,6 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
 
     // ── codec ──
     {
-        let j = j;
         vm.bind_extern("json_parse", move |args| {
             let text = arg_str(args, 0)?;
             match serde_json::from_str::<serde_json::Value>(&text) {
@@ -451,7 +450,7 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
     });
     vm.bind_extern("fs_read_hex", |args| {
         let out = std::fs::read(arg_str(args, 0)?)
-            .map(|b| hex::encode(b))
+            .map(hex::encode)
             .unwrap_or_default();
         Ok(s(out))
     });
@@ -568,7 +567,7 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
         let roots_csv = arg_str(args, 1)?;
         let home = arg_str(args, 2)?;
         let log_path = arg_str(args, 3)?;
-        let j = jcage.clone();
+        let j = jcage;
         Ok((|| -> Result<Val, String> {
             let action: crate::automation_cage::Action =
                 serde_json::from_str(&action_json).map_err(|e| format!("action decode: {e}"))?;
@@ -646,6 +645,7 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
             let path = arg_str(args, 0)?;
             let f = std::fs::OpenOptions::new()
                 .create(true)
+                .truncate(false)
                 .read(true)
                 .write(true)
                 .open(&path);
@@ -680,7 +680,7 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
         let pt = hex::decode(arg_str(args, 1)?).unwrap_or_default();
         let out = crate::p2p_crypto::P2PCipher::new(&key)
             .and_then(|c| c.encrypt(&pt))
-            .map(|ct| hex::encode(ct))
+            .map(hex::encode)
             .unwrap_or_default();
         Ok(s(out))
     });
@@ -689,7 +689,7 @@ pub fn bind_all(vm: &mut Vm) -> Result<(), String> {
         let ct = hex::decode(arg_str(args, 1)?).unwrap_or_default();
         let out = crate::p2p_crypto::P2PCipher::new(&key)
             .and_then(|c| c.decrypt(&ct))
-            .map(|pt| hex::encode(pt))
+            .map(hex::encode)
             .unwrap_or_default();
         Ok(s(out))
     });
@@ -2220,7 +2220,7 @@ fn mil_arg(
         }
         serde_json::Value::Object(o) => {
             if let Some(c) = o.get("c") {
-                Ok(bind_const(mil_value(c, &woff)?))
+                Ok(bind_const(mil_value(c, woff)?))
             } else {
                 Err("mil: arg object needs 'c' const".into())
             }
@@ -4931,7 +4931,8 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
     /// → sys.cy json_parse → Json enum → field helpers.
     #[test]
     fn inspect_cy_wraps_natives() {
-        let dir = std::env::temp_dir().join(format!("badapple_inspect_test_{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("badapple_inspect_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         // safetensors fixture — same shape as coyote's tests
         let hdr = br#"{"w":{"dtype":"F32","shape":[2,3],"data_offsets":[0,24]}}"#;
@@ -4948,7 +4949,9 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
         let fmt = vm
             .call_fn("inspect_format", vec![str_arg(&tpath)])
             .expect("inspect_format");
-        let Val::S(f) = fmt else { panic!("expected str") };
+        let Val::S(f) = fmt else {
+            panic!("expected str")
+        };
         assert_eq!(f.as_ref(), "safetensors");
 
         let known = vm
@@ -4968,7 +4971,9 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
         let sha = vm
             .call_fn("inspect_sha256", vec![str_arg(&tpath)])
             .expect("inspect_sha256");
-        let Val::S(h) = sha else { panic!("expected str") };
+        let Val::S(h) = sha else {
+            panic!("expected str")
+        };
         assert_eq!(h.len(), 64);
         assert!(h.chars().all(|c| c.is_ascii_hexdigit()));
 
@@ -4982,15 +4987,19 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
 
         // member_names over a real zip container
         let zip_path = dir.join("c.zip");
-        std::fs::write(&zip_path, zip_fixture(&[("a.txt", b"hi"), ("b.bin", &[1, 2, 3])])).unwrap();
+        std::fs::write(
+            &zip_path,
+            zip_fixture(&[("a.txt", b"hi"), ("b.bin", &[1, 2, 3])]),
+        )
+        .unwrap();
         let zpath = zip_path.to_string_lossy().into_owned();
         let zev = vm
             .call_fn("inspect_evidence", vec![str_arg(&zpath)])
             .expect("zip evidence");
-        let names = vm
-            .call_fn("member_names", vec![zev])
-            .expect("member_names");
-        let Val::V(items) = names else { panic!("expected vec") };
+        let names = vm.call_fn("member_names", vec![zev]).expect("member_names");
+        let Val::V(items) = names else {
+            panic!("expected vec")
+        };
         let got: Vec<String> = items
             .borrow()
             .iter()
@@ -5009,10 +5018,7 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
         std::fs::write(&other, &b2).unwrap();
         let opath = other.to_string_lossy().into_owned();
         let differ = vm
-            .call_fn(
-                "binaries_differ",
-                vec![str_arg(&tpath), str_arg(&opath)],
-            )
+            .call_fn("binaries_differ", vec![str_arg(&tpath), str_arg(&opath)])
             .expect("binaries_differ");
         assert!(matches!(differ, Val::B(true)));
         let same = vm
@@ -5088,20 +5094,26 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
         let fmt = vm
             .call_fn("inspect_format", vec![str_arg(p)])
             .expect("inspect_format /bin/ls");
-        let Val::S(f) = fmt else { panic!("expected str") };
+        let Val::S(f) = fmt else {
+            panic!("expected str")
+        };
         assert_eq!(f.as_ref(), "mach-o");
 
         let strs = vm
             .call_fn("strings_in", vec![str_arg(p), Val::I(8)])
             .expect("strings_in");
-        let Val::V(items) = strs else { panic!("expected vec") };
+        let Val::V(items) = strs else {
+            panic!("expected vec")
+        };
         assert!(!items.borrow().is_empty());
 
         // hunt: string → xref → disasm context on the same binary
         let hits = vm
             .call_fn("hunt_strings", vec![str_arg(p), str_arg("usage")])
             .expect("hunt_strings");
-        let Val::V(hits) = hits else { panic!("expected vec") };
+        let Val::V(hits) = hits else {
+            panic!("expected vec")
+        };
         assert!(!hits.borrow().is_empty(), "hunt found no xrefs for 'usage'");
     }
 }

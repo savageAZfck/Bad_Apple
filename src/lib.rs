@@ -442,6 +442,12 @@ pub unsafe extern "C" fn bad_apple_dispatch_desktop_notification(
 // mil_infer/aned decoder when CoreML rejects the artifact, e.g. M1 ANEF).
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
+/// Load the native ANE core from a shard directory path.
+///
+/// # Safety
+///
+/// `path` must be null or point to a valid NUL-terminated C string that stays
+/// valid for the duration of this call.
 pub unsafe extern "C" fn bad_apple_ane_native_load(path: *const c_char) -> i32 {
     if path.is_null() {
         return 0;
@@ -455,10 +461,13 @@ pub unsafe extern "C" fn bad_apple_ane_native_load(path: *const c_char) -> i32 {
 
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
-pub unsafe extern "C" fn bad_apple_ane_native_predict_next(
-    tokens: *const i32,
-    len: usize,
-) -> i32 {
+/// Return the next token for a token prefix from the native ANE core.
+///
+/// # Safety
+///
+/// `tokens` must be null or point to `len` readable `i32` values that stay
+/// valid for the duration of this call.
+pub unsafe extern "C" fn bad_apple_ane_native_predict_next(tokens: *const i32, len: usize) -> i32 {
     if tokens.is_null() || len == 0 {
         return -1;
     }
@@ -468,24 +477,48 @@ pub unsafe extern "C" fn bad_apple_ane_native_predict_next(
 
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
+/// Reset the native ANE core's position and KV state.
+///
+/// # Safety
+///
+/// This mutates process-global native ANE state and must not be called
+/// concurrently with other `bad_apple_ane_native_*` calls.
 pub unsafe extern "C" fn bad_apple_ane_native_reset() -> i32 {
     ane_core::reset_native() as i32
 }
 
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
+/// Unload the native ANE core and release its resources.
+///
+/// # Safety
+///
+/// This mutates process-global native ANE state and must not be called
+/// concurrently with other `bad_apple_ane_native_*` calls.
 pub unsafe extern "C" fn bad_apple_ane_native_unload() {
     ane_core::unload_native();
 }
 
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
+/// Return the native ANE core's current position.
+///
+/// # Safety
+///
+/// This reads process-global native ANE state and must not be called
+/// concurrently with mutating `bad_apple_ane_native_*` calls.
 pub unsafe extern "C" fn bad_apple_ane_native_position() -> i32 {
     ane_core::position_native()
 }
 
 #[cfg(feature = "coyote-sys")]
 #[no_mangle]
+/// Rewind the native ANE core to a position.
+///
+/// # Safety
+///
+/// This mutates process-global native ANE state and must not be called
+/// concurrently with other `bad_apple_ane_native_*` calls.
 pub unsafe extern "C" fn bad_apple_ane_native_rewind(pos: i32) -> i32 {
     ane_core::rewind_native(pos) as i32
 }

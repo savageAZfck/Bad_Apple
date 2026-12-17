@@ -107,8 +107,8 @@ fn run(version: &str, expected_sha: &str, output_path: &Path) -> anyhow::Result<
     let mut metallib: Option<Vec<u8>> = None;
     for i in 0..archive.len() {
         let mut file = archive.by_index(i)?;
-        let name = file.name().to_string();
-        if name == "mlx/lib/mlx.metallib" {
+        let Ok(name) = file.name() else { continue };
+        if name.as_ref() == "mlx/lib/mlx.metallib" {
             let mut buf = Vec::new();
             file.read_to_end(&mut buf)?;
             metallib = Some(buf);

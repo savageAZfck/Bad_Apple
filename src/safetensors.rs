@@ -237,8 +237,8 @@ pub fn dequant_mlx_q4(
 
 pub fn bf16_bytes_to_f16(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len());
-    for c in raw.chunks_exact(2) {
-        let b = half::bf16::from_bits(u16::from_le_bytes([c[0], c[1]]));
+    for c in raw.as_chunks::<2>().0 {
+        let b = half::bf16::from_bits(u16::from_le_bytes(*c));
         out.extend_from_slice(&half::f16::from_f32(b.to_f32()).to_le_bytes());
     }
     out
@@ -246,8 +246,8 @@ pub fn bf16_bytes_to_f16(raw: &[u8]) -> Vec<u8> {
 
 pub fn f32_bytes_to_f16(raw: &[u8]) -> Vec<u8> {
     let mut out = Vec::with_capacity(raw.len() / 2);
-    for c in raw.chunks_exact(4) {
-        let v = f32::from_le_bytes([c[0], c[1], c[2], c[3]]);
+    for c in raw.as_chunks::<4>().0 {
+        let v = f32::from_le_bytes(*c);
         out.extend_from_slice(&half::f16::from_f32(v).to_le_bytes());
     }
     out
@@ -262,13 +262,17 @@ pub fn f16_plus_one(bytes: &[u8]) -> Vec<u8> {
 pub fn f16_scale_cols(w: &[u8], col: &[u8]) -> Vec<u8> {
     let ncols = col.len() / 2;
     let cv: Vec<f32> = col
-        .chunks_exact(2)
-        .map(|b| half::f16::from_le_bytes([b[0], b[1]]).to_f32())
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|b| half::f16::from_le_bytes(*b).to_f32())
         .collect();
-    w.chunks_exact(2)
+    w.as_chunks::<2>()
+        .0
+        .iter()
         .enumerate()
         .flat_map(|(i, b)| {
-            let v = half::f16::from_le_bytes([b[0], b[1]]).to_f32() * cv[i % ncols];
+            let v = half::f16::from_le_bytes(*b).to_f32() * cv[i % ncols];
             half::f16::from_f32(v).to_le_bytes()
         })
         .collect()
@@ -284,9 +288,11 @@ pub fn f16_scale_all(bytes: &[u8], scale: f32) -> Vec<u8> {
 
 pub fn map_f16(bytes: &[u8], f: impl Fn(f32) -> f32) -> Vec<u8> {
     bytes
-        .chunks_exact(2)
+        .as_chunks::<2>()
+        .0
+        .iter()
         .flat_map(|b| {
-            let v = half::f16::from_bits(u16::from_le_bytes([b[0], b[1]])).to_f32();
+            let v = half::f16::from_bits(u16::from_le_bytes(*b)).to_f32();
             half::f16::from_f32(f(v)).to_bits().to_le_bytes()
         })
         .collect()
