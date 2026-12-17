@@ -249,6 +249,9 @@ if [[ -n "${MLX_DYLIB}" && -f "${MLX_DYLIB}" ]]; then
                 | sort -u
             # C module source include paths (for _NumericsShims, etc.)
             find "${MLX_INFERENCE_DIR}/.build" -name "*.modulemap" -exec dirname {} \; \
+                | grep -v -- "-tool" \
+                | grep -v "ArgumentParser" \
+                | grep -v "ArgumentParserToolInfo" \
                 | sort -u
         } | sort -u | tr '\n' ':'
     )
@@ -270,7 +273,7 @@ if [[ -n "${MLX_DYLIB}" && -f "${MLX_DYLIB}" ]]; then
     # by clang in -I dirs — pass each explicitly, once per module
     # (GeneratedModuleMaps copies win over build-intermediate duplicates).
     __mm_seen=" "
-    for mm in $(find "${MLX_INFERENCE_DIR}/.build" -path "*GeneratedModuleMaps*" -name "*.modulemap" 2>/dev/null | sort -u; find "${MLX_INFERENCE_DIR}/.build" -name "*.modulemap" 2>/dev/null | grep -v -- "-tool" | sort -u); do
+    for mm in $(find "${MLX_INFERENCE_DIR}/.build" -path "*GeneratedModuleMaps*" -name "*.modulemap" 2>/dev/null | grep -v -- "-tool" | grep -v "ArgumentParser" | sort -u; find "${MLX_INFERENCE_DIR}/.build" -name "*.modulemap" 2>/dev/null | grep -v -- "-tool" | grep -v "ArgumentParser" | sort -u); do
         mm_mod="$(basename "${mm}" .modulemap)"
         case "${__mm_seen}" in
             *" ${mm_mod} "*) continue ;;
