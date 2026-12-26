@@ -14,7 +14,7 @@ public actor BadAppleVisionEngine {
         public init(
             modelId: String = "mlx-community/Qwen2-VL-2B-Instruct-4bit",
             revision: String = "01af461cdb9574acc09084a0ef94e216e142b085",
-            defaultPrompt: String = "Describe this image clearly and concisely.",
+            defaultPrompt: String = "What is shown in this image? Answer in one sentence.",
             maxTokens: Int = 256
         ) {
             self.modelId = modelId
@@ -61,6 +61,23 @@ public actor BadAppleVisionEngine {
     }
 
     public var ready: Bool { container != nil }
+
+    /// True when the pinned vision model snapshot is present in the local
+    /// Hugging Face cache. Lets callers enable image attach before the
+    /// lazily loaded VLM has been brought into memory.
+    public static func isModelCached(
+        configuration: Configuration = BadAppleVisionEngine.defaultConfiguration
+    ) -> Bool {
+        let hub = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".cache/huggingface/hub")
+        let folder = "models--" + configuration.modelId.replacingOccurrences(of: "/", with: "--")
+        let snapshot = hub
+            .appendingPathComponent(folder)
+            .appendingPathComponent("snapshots")
+            .appendingPathComponent(configuration.revision)
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: snapshot.path)) ?? []
+        return names.contains("config.json") && names.contains { $0.hasSuffix(".safetensors") }
+    }
 
     /// Download (or use the Hugging Face cache for) Qwen2-VL and load it.
     public func loadModel() async throws {

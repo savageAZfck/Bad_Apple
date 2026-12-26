@@ -351,6 +351,15 @@ private func stripPrefixes(_ prompt: inout String, voice: inout Bool, benchmark:
 // MARK: - Meta/control commands
 
 private func handleMetaRequest(_ prompt: String) async -> String? {
+    // Image attachment route: the menu bar app has no vision engine loaded in
+    // daemon mode and must not send an image path to the text-only model.
+    let describeImagePrefix = "__BADAPPLE_DESCRIBE_IMAGE__ "
+    if prompt.hasPrefix(describeImagePrefix) {
+        let path = String(prompt.dropFirst(describeImagePrefix.count))
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !path.isEmpty else { return "Error: no image path provided" }
+        return await BadAppleEngine.shared.describeImageFile(at: path)
+    }
     if let response = BadAppleEngine.shared.handlePersonaCommand(prompt) {
         return response
     }

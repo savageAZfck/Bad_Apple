@@ -3,7 +3,8 @@
 // The control file at ~/.bad_apple/eyes is the single opt-in switch —
 // mirrors the ears organ. While present, the menu bar app samples the main
 // display every few seconds through the BadAppleScreenCapture helper — the
-// binary that carries the screen-recording TCC grant — downsamples the
+// child process inherits the app's TCC identity, so Bad Apple itself must hold
+// the Screen Recording grant — downsamples the
 // frame to a small grayscale grid, and diffs it against the previous
 // sample. Only when the scene has changed meaningfully is the PNG moved to
 // ~/.bad_apple/eyes_frame.png. The engine daemon — which owns the vision
@@ -47,11 +48,10 @@ enum BadAppleEyes {
     private static var prevGrid: [UInt8]?
     private static var loggedFailure = false
 
-    /// One-shot marker so the OS prompt fires once ever — a declined or
-    /// pending grant must never turn into a nagging prompt loop.
-    private static var accessRequestedFlag: String {
-        NSHomeDirectory() + "/.bad_apple/eyes_access_requested"
-    }
+    /// Ask at most once per app launch. Captures spawned by the app are
+    /// checked against the app's own Screen Recording grant, so the prompt
+    /// must come from this process and be retried after a relaunch.
+    private static var accessRequestedThisLaunch = false
 
     /// Capture one sample of the main display via the helper binary (the
     /// TCC-blessed capture identity), diff against the previous sample, and
@@ -60,12 +60,12 @@ enum BadAppleEyes {
     static func sampleOnce() -> Bool {
         // Without the Screen Recording grant macOS silently returns the
         // bare wallpaper — the organ would "work" while seeing nothing.
-        // Preflight it and ask once; the OS prompt does the rest.
+        // Preflight it and ask once per launch; the OS prompt does the rest.
         guard CGPreflightScreenCaptureAccess() else {
-            if !FileManager.default.fileExists(atPath: accessRequestedFlag) {
-                FileManager.default.createFile(atPath: accessRequestedFlag, contents: Data())
-                NSLog("[BadAppleEyes] Screen Recording permission missing — requesting once")
-                CGRequestScreenCaptureAccess()
+            if !accessRequestedThisLaunch {
+                accessRequestedThisLaunch = true
+                NSLog("[BadAppleEyes] Screen Recording permission missing — requesting")
+                DispatchQueue.main.async { _ = CGRequestScreenCaptureAccess() }
             }
             return false
         }

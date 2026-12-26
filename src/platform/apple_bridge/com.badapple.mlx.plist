@@ -33,7 +33,7 @@
         <key>BADAPPLE_ANE_BRAIN</key>
         <string>1</string>
         <key>BADAPPLE_OCULAR</key>
-        <string>1</string>
+        <string>0</string>
         <key>BADAPPLE_OCULAR_INTERVAL</key>
         <string>300</string>
         <key>BADAPPLE_SENTINEL</key>

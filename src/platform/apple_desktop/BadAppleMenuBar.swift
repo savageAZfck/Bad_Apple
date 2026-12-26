@@ -5007,7 +5007,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
             if BadAppleEngine.shared.isLoaded {
                 BadAppleEngine.shared.describeImage(
                     at: imagePath,
-                    prompt: "Describe this image in detail."
+                    prompt: "What is shown in this image? Answer in one sentence."
                 ) { chunk in
                     append(chunk)
                 } onComplete: { _ in
@@ -5020,7 +5020,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
             }
             Task {
                 do {
-                    let prompt = "Describe this image in detail: \(imagePath)"
+                    // Route the image to the daemon's vision model, not the
+                    // text-only model. The meta prefix is handled before
+                    // generation in BadAppleEngineDaemon.
+                    let prompt = "__BADAPPLE_DESCRIBE_IMAGE__ \(imagePath)"
                     _ = try await self.runBadAppleCLIStreaming(
                         prompt: prompt,
                         socketPath: BadAppleBrain.deepSocket,
@@ -5451,6 +5454,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
                 "fast_tier": true,
             ]
             activeModels = status["active_models"] as? [String] ?? []
+            chatWindow.visionAvailable = BadAppleEngine.shared.visionModelInstalled
             lastRuntimeStatus = status
             lastRuntimeReachable = true
             updateStatusIcon()
@@ -5492,9 +5496,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
                         // Update chat window tier badge
                         let tier = (json["fast_tier"] as? Bool == true) ? "0.5B Fast" : (BadAppleStatusModel.parse(status: json, reachable: true).gpuName ?? "Loading")
                         self.chatWindow.tierName = tier
-                        // Update vision availability for image drop/paste support
+                        // Update vision availability for image drop/paste support.
+                        // The vision model loads lazily and never appears in
+                        // active_models; enable on cached install or a vision id.
                         let models = json["active_models"] as? [String] ?? self.activeModels
-                        self.chatWindow.visionAvailable = models.contains { $0.contains("vision") }
+                        let visionInstalled = (json["vision"] as? [String: Any])?["installed"] as? Bool ?? false
+                        self.chatWindow.visionAvailable = visionInstalled
+                            || models.contains { $0.lowercased().contains("vision") }
                     }
                 } else {
                     await MainActor.run {
@@ -6544,6 +6552,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
                 var timedOut = false
                 var buffer = Data()
                 var fullText = ""
+                var didStreamTokens = false
                 var errorData = Data()
                 let errorLimit = 16_384
                 var errorTruncated = false
@@ -6596,8 +6605,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, @unche
                         if let json = try JSONSerialization.jsonObject(with: data) as? [String: Any] {
                             if let type = json["type"] as? String, type == "token", let text = json["text"] as? String {
                                 fullText += text
+                                didStreamTokens = true
                                 return text
                             } else if let type = json["type"] as? String, type == "done", let text = json["text"] as? String {
+                                // Meta/tool replies arrive as one `done` frame with
+                                // no token frames — surface that text to the UI too.
+                                if !didStreamTokens, !text.isEmpty {
+                                    fullText = text
+                                    didStreamTokens = true
+                                    return text
+                                }
                                 fullText = text
                             }
                         }
@@ -9431,7 +9448,7 @@ final class BadAppleChatWindow: NSObject, NSTextViewDelegate {
             appendMessage(role: "user", text: "📷 \(displayName)")
             appendMessage(
                 role: "assistant",
-                text: "Vision model not loaded. Run `badapple model add mlx-community/Qwen2-VL-7B-Instruct-4bit` to enable image understanding."
+                text: "Vision model is not installed. Run `badapple model add mlx-community/Qwen2-VL-2B-Instruct-4bit` to enable image understanding."
             )
             relayoutTranscript(force: true, scrollToBottom: true)
             return

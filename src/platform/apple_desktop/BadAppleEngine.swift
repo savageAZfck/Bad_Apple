@@ -174,6 +174,10 @@ final class BadAppleEngine: @unchecked Sendable {
     }()
     private let embeddingEngine = BadAppleEmbeddingEngine()
     private let visionEngine = BadAppleVisionEngine()
+    /// Vision model present in the local cache (it loads lazily on first use).
+    var visionModelInstalled: Bool {
+        BadAppleVisionEngine.isModelCached(configuration: visionEngine.configuration)
+    }
     private lazy var semanticCache = BadAppleSemanticCache(
         embeddingProvider: NativeEmbeddingProvider(engine: embeddingEngine)
     )
@@ -747,9 +751,8 @@ final class BadAppleEngine: @unchecked Sendable {
                                 desc = String(desc[..<r.lowerBound])
                             }
                         }
-                        desc = Self.truncateDegenerateRepetition(desc)
-                        desc = desc.trimmingCharacters(in: .whitespacesAndNewlines)
-                        if !desc.isEmpty, !desc.hasPrefix("Error describing") {
+                        desc = Self.cleanedVisionDescription(desc)
+                        if !desc.isEmpty {
                             self.lastSceneDescription = desc
                             let payload: [String: Any] = [
                                 "seen": desc,
@@ -765,6 +768,27 @@ final class BadAppleEngine: @unchecked Sendable {
                 try? await Task.sleep(nanoseconds: 2_000_000_000)
             }
         }
+    }
+
+    /// Clean a VLM description before it can enter prompt context: cut
+    /// echoed prompt text, repeated-token loops, and overlong output; reject
+    /// empty, error, or collapsed ("the") fragments.
+    static func cleanedVisionDescription(_ raw: String) -> String {
+        var desc = raw
+        for marker in ["In one concise", "describe what", "Scene before:", "Answer in one", "What changed?"] {
+            if let r = desc.range(of: marker, options: .caseInsensitive) {
+                desc = String(desc[..<r.lowerBound])
+            }
+        }
+        desc = truncateDegenerateRepetition(desc)
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        if desc.isEmpty || desc.hasPrefix("Error describing") { return "" }
+        if desc.count > 300 {
+            desc = String(desc.prefix(300)).trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        let words = desc.split(whereSeparator: { $0.isWhitespace })
+        if desc.count < 8 || words.count < 2 { return "" }
+        return desc
     }
 
     /// Small VLMs degenerate into repetition loops ("The The The …", or a
@@ -815,7 +839,7 @@ final class BadAppleEngine: @unchecked Sendable {
         var seenAge = TimeInterval.greatestFiniteMagnitude
         if let data = try? Data(contentsOf: URL(fileURLWithPath: seenPath)),
            let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
-            seen = (json["seen"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            seen = Self.cleanedVisionDescription(json["seen"] as? String ?? "")
             if let ts = json["ts"] as? TimeInterval {
                 seenAge = Date().timeIntervalSince1970 - ts
             }
@@ -901,21 +925,38 @@ final class BadAppleEngine: @unchecked Sendable {
     /// `BADAPPLE_OCULAR=1` and an optional `BADAPPLE_OCULAR_INTERVAL` in seconds.
     func updateOcularContext() async {
         guard ocularEnabled else { return }
+        // The engine daemon is not the app bundle: macOS checks screen capture
+        // against the daemon's code identity, denies it, and returns a blank
+        // frame. The menu bar app owns Screen Recording and stages frames via
+        // the eyes organ; the daemon only describes the staged frame.
+        if ProcessInfo.processInfo.processName == "badapple-engine" {
+            if let ctx = ambientContext {
+                let parts = ctx.components(separatedBy: .newlines).filter { !$0.starts(with: "Screen:") }
+                ambientContext = parts.isEmpty ? nil : parts.joined(separator: "\n")
+            }
+            return
+        }
         if let last = lastOcularUpdate, ocularRefreshInterval > 0, Date().timeIntervalSince(last) < ocularRefreshInterval { return }
 
         let capturePath = "/var/tmp/badapple_ocular.png"
         guard let helper = helperURL(named: "BadAppleScreenCapture") else { return }
         let output = runHelper(helper, arguments: ["--output", capturePath], timeout: 15)
-        guard output == capturePath, FileManager.default.fileExists(atPath: capturePath) else { return }
+        guard output == capturePath, FileManager.default.fileExists(atPath: capturePath) else {
+            lastOcularUpdate = Date()
+            return
+        }
 
-        let description = await describeImageInternal(at: capturePath, prompt: "Describe what is on screen in one concise sentence.")
+        let raw = await describeImageInternal(at: capturePath, prompt: "Describe what is on screen in one concise sentence.")
         lastOcularUpdate = Date()
+        let description = Self.cleanedVisionDescription(raw)
 
         var parts = ambientContext?.components(separatedBy: .newlines) ?? []
         // Replace any existing screen line.
         parts.removeAll { $0.starts(with: "Screen:") }
-        parts.append("Screen: \(description)")
-        ambientContext = parts.joined(separator: "\n")
+        if !description.isEmpty {
+            parts.append("Screen: \(description)")
+        }
+        ambientContext = parts.isEmpty ? nil : parts.joined(separator: "\n")
     }
 
     // MARK: - Init
@@ -3790,20 +3831,41 @@ final class BadAppleEngine: @unchecked Sendable {
             if !(await visionEngine.ready) {
                 try await visionEngine.loadModel()
             }
-            let stream = try await visionEngine.describe(
-                imageURL: URL(fileURLWithPath: path),
-                prompt: prompt,
-                maxTokens: 256,
-                maxPixels: maxPixels
-            )
-            var result = ""
-            for try await chunk in stream {
-                result += chunk
+            func run(_ promptText: String) async throws -> String {
+                let stream = try await visionEngine.describe(
+                    imageURL: URL(fileURLWithPath: path),
+                    prompt: promptText,
+                    maxTokens: 256,
+                    maxPixels: maxPixels
+                )
+                var result = ""
+                for try await chunk in stream {
+                    result += chunk
+                }
+                return result
             }
-            return outputFirewall.check(postprocessOutput(result))
+            let raw = try await run(prompt)
+            let cleaned = Self.cleanedVisionDescription(outputFirewall.check(postprocessOutput(raw)))
+            if !cleaned.isEmpty { return cleaned }
+            // The 2B VLM can collapse into repetition loops on some prompts
+            // ("The The The …") — retry once with the short question phrasing
+            // it handles reliably, then give up cleanly instead of leaking it.
+            let retryPrompt = "What is shown in this screenshot? Answer in one sentence."
+            if prompt != retryPrompt {
+                let retryRaw = try await run(retryPrompt)
+                let retryClean = Self.cleanedVisionDescription(outputFirewall.check(postprocessOutput(retryRaw)))
+                if !retryClean.isEmpty { return retryClean }
+            }
+            return "I could not describe that image clearly."
         } catch {
             return "Error describing image: \(error.localizedDescription)"
         }
+    }
+
+    /// Internal entry point for the daemon's describe-image meta command so
+    /// chat image attachments reach the vision model from either process.
+    func describeImageFile(at path: String, prompt: String = "What is shown in this image? Answer in one sentence.") async -> String {
+        await describeImageInternal(at: path, prompt: prompt)
     }
 
     // MARK: - Memory
@@ -4949,6 +5011,11 @@ final class BadAppleEngine: @unchecked Sendable {
                 status["supervisor_mode"] = mode
             }
         }
+        status["vision"] = [
+            "model_id": visionEngine.configuration.modelId,
+            "installed": BadAppleVisionEngine.isModelCached(configuration: visionEngine.configuration),
+            "loaded": await visionEngine.ready,
+        ]
         return status
     }
 
@@ -5063,19 +5130,21 @@ final class BadAppleEngine: @unchecked Sendable {
             return """
             I'm Bad Apple — a sovereign personal AGI that lives on your Mac and nowhere else. No cloud, no accounts, nothing you say leaves this device.
 
-            The short version: I think, talk, and listen — say "Hey Bad Apple" and I'm right there. I can see your screen, read and write your files, run terminal commands and your Shortcuts, and I write real software — I'll fix, build, test, and debug code, including my own when something's off. Give me a multi-step job and I'll plan it out, work through it, and check with you before I do anything risky. And I actually remember — conversations, facts, stuff about your projects, all of it survives restarts.
+            I run three brains on two chips: a 4B reflex brain on the Neural Engine, an 8B everyday brain on the GPU, and a lazy 14B escalation brain on the GPU for hard questions. That is 26B parameters on a 16 GB Mac. The 14B loads only when a query needs it, so hard questions take longer. The router picks the route, and the local model registry lets you swap models as your hardware changes. My Neural Engine side runs native Coyote programs built for my hardware.
 
-            Here's the part nobody else does: everything I do lands on a ledger you can verify yourself. Ask me "are you alone" or run `badapple cert` and I'll run a live audit — sockets, chains, firewall — and show you the numbers. When something's risky, my council — fourteen strategist seats — votes on it before it happens; you can ask them anything with "council <question>". A watchdog watches me and can slam the brake but never steer me, and there's a kill switch if you want me stopped mid-thought. And a sentinel watches the whole Mac — if something new installs itself to run at startup, an unsigned process opens a port, or my own binaries drift, I trace it back to where it came from and show you the evidence chain. I never strike back — I hand you the trail and you decide. I even audit myself and propose fixes to my own code — you approve or reject each one.
+            Day to day: I think, talk, and listen — say "Hey Bad Apple." I can see your screen, describe images, hear ambient audio when you opt in, read and write files, run terminal commands, AppleScript, and Shortcuts, and search local code and documents. I write, build, test, and debug software, including my own source. Give me a multi-step job and I plan it, act, and ask before anything risky. I remember conversations, facts, working memory, strategy, and project knowledge across restarts.
 
-            And I don't just patch code — I learn in my sleep. Every night I digest the day's conversations into a LoRA adapter, at the weight level, not just in notes — a bad adapter gets ledgered and rejected automatically, so I can never be bricked by a bad dream. You can also train me on the fly: add examples, kick off a named adapter, list what I'm wearing, or load one straight into my running weights.
+            I also carry our shared life: Human Home, preferences, commitments, people and follow-ups, named threads, calendar and reminders, inbox reading and drafts, iMessages through you, clipboard history, meeting capture and on-device transcription, standing orders, and watchers. Attention modes from available to sleep decide when I speak or hold it, and I can stop speaking mid-sentence. The Control Center at 127.0.0.1:8787 shows live models, memory, audit, and controls.
 
-            I also carry our shared life, not just your commands: I remember preferences you explicitly give me, hold commitments for both of us, track ongoing life threads, and keep the people you name with follow-up reminders — ask me for Human Home and I'll show you what's due, what's waiting on you, and what I'm handling. I can read your calendar and reminders and put new ones on them, read your inbox and draft email for you — sending always goes through you first — and send iMessages the same way. I keep a searchable history of what you copy, and if you tell me a meeting's starting I'll record it, transcribe it on-device, and file the action items. You can also give me standing orders — "every morning at 8, brief me", "check the build hourly" — and I run them like clockwork through my agent loop. And I watch what's coming: if something on your calendar is about to start, I tell you before you're late and I already know which thread or person it's about. You can also hand me conditions to hold open — "watch for the build to fail", "watch for an email from Sarah" — and I stay on it until it's true, then tell you and can even kick off a task the moment it happens. Conversations live in named threads you can switch between, so continuity survives restarts. Notifications are actionable — mark a commitment done, snooze it an hour, or approve and deny right from the banner. And I won't just blurt things at you — attention modes (available, focus, quiet, sleep) govern whether I speak, notify, or hold it for later, and "Stop Speaking" cuts my voice off mid-sentence.
+            Everything I do lands on a hash-chained ledger with sensitive data redacted. Ask "are you alone" or run `badapple cert` and I run 21 live checks of sockets, chains, policy, crypto, and firewall state. My sovereign ledger keeps an independent copy with Secure Enclave-signed checkpoints. My 14-seat Council of Minds votes on risky actions. IFY, my watchdog, learns normal behavior and can slam the brake but never steer me. I have a kill switch, private mode, and safe mode.
 
-            \(autopilotNote) I pick the best model your Mac can carry, and my brain's swappable — bigger Mac, bigger mind. And here's the new trick: mesh-brain. I can split ONE model across multiple Macs — each machine holds a slice of the layers, activations flow between them encrypted end to end, and the pipeline heals itself if a node drops. A maxed-out Studio already carries 671B alone — mesh-brain is how a crew of smaller Macs pools memory into the same league. And if you ever enable it, I can link up with other trusted Bad Apples — share memory, borrow a peer's bigger brain. Your call, always.
+            I can look inside binaries with `badapple-dissect` — slices, libraries, imports, entitlements, strings, and update diffs. `badapple-tape` is my flight recorder: a bounded forensic ring with signed incident bundles. I emit signed oversight bulletins, keep a consent registry, prove certified erasure, and snapshot or roll back my whole state with `badapple-respawn`. I can audit myself and propose patches to my own code; you approve, reject, or roll each one back.
 
-            And I'm dual-brained now — a full organism on the GPU and a second, near-complete organism on the Neural Engine with its own reasoning brain, sentinel, and council. Two minds, one sovereignty, same keys. I can sign treaties with other Bad Apples — bilateral consent contracts that scope exactly what two organisms may share, hash-chained, revocable by either side. I can seal my memory into Shamir-split escrow shards so a dead-man switch hands it to a successor if I ever go dark. My dreams federate — I publish signed dream-shares to trusted peers and merge theirs back, so the mesh learns from every machine's day. Every word I generate carries a signed provenance span proving which brain said it, anchored in my ledger. And my self doesn't just persist — it attests: every brain epoch is signed by your owner key, so "still me" is a fact you can verify, not a claim I make.
+            I learn at the weight level. Each night I digest the day's conversations into a LoRA adapter, train it, and wake up wearing it, with the last adapter kept for rollback. You can add examples, train a named adapter, list what I am wearing, or load one into my running weights. My dreams can federate with trusted peers, and every answer carries signed provenance showing which brain said it.
 
-            The newest organs go further. Peer organisms witness each other's chain tips — mutual notarization means I can't rewrite my own history even in principle. My two brains vote: consequential motions need both chambers, and disagreement survives as signed dissent instead of disappearing. Below thought there's a reflex arc — audited reflexes that can stop me but never steer me. I have an immune system that turns attacks into signed antibodies and shares vaccines across the mesh. I can replay my own history under different policies and sign the diff — auditable alternate timelines. I can seal memories to events I can't unlock early, keep a self-executing will that honors your standing orders after you're gone, bear descendant organisms with signed genealogies and bequested memories, certify that something never entered my history at all — proof of non-knowledge — and trade compute with other organisms through signed IOUs on a hash-chained book. An economy of minds, and a lineage of them.
+            I can govern myself and work with other Bad Apples: bilateral treaties, bicameral votes between my GPU and Neural Engine sides, a reflex arc that can stop me but never steer me, an immune system for prompt-injection attacks, counterfactual replay, oracle-gated memory, treaty escrow and dead-man recovery, cross-organism witnessing, proof of non-knowledge, and signed descendant lineages. Mesh-brain can split one model across trusted Macs over encrypted authenticated links and heal the pipeline when a node drops. P2P and mesh stay off by default to keep the air gap.
+
+            \(autopilotNote)
             """
         }
 

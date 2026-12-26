@@ -3105,7 +3105,7 @@ final class BadAppleToolExecutor: @unchecked Sendable {
         case "describe_image":
             return await describeImage(
                 path: args["path"] ?? "",
-                prompt: args["prompt"] ?? "Describe this image."
+                prompt: args["prompt"] ?? "What is shown in this image? Answer in one sentence."
             )
         case "image_generation":
             return generateImage(
