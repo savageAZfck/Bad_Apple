@@ -15,8 +15,13 @@ VERSION="${1:?version required}"
 CONSOLE_HOME="${2:?console home required}"
 RUNTIME_DIR="${3:?runtime dir required}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
+# Reuse unchanged weight archives from an earlier release when weights.release
+# pins one (for example v1.1.0).
+WEIGHTS_RELEASE="${BADAPPLE_WEIGHTS_RELEASE:-$(cat "${SCRIPT_DIR}/weights.release" 2>/dev/null || true)}"
+WEIGHTS_RELEASE="${WEIGHTS_RELEASE:-v${VERSION}}"
+WEIGHTS_VERSION="${WEIGHTS_RELEASE#v}"
 REPO="${BADAPPLE_RELEASES_REPO:-savageAZfck/bad-apple-releases}"
-URL_BASE="${BADAPPLE_WEIGHTS_URL_BASE:-https://github.com/${REPO}/releases/download/v${VERSION}}"
+URL_BASE="${BADAPPLE_WEIGHTS_URL_BASE:-https://github.com/${REPO}/releases/download/${WEIGHTS_RELEASE}}"
 LOCAL_DIR="${BADAPPLE_WEIGHTS_LOCAL_DIR:-}"
 MANIFEST="${BADAPPLE_WEIGHTS_MANIFEST:-${SCRIPT_DIR}/weights.sha256}"
 
@@ -56,7 +61,7 @@ else
 
     echo "Extracting bundled home weights..."
     home_parts=()
-    for f in "${work}"/Bad_Apple-"${VERSION}"-weights-home.tar.??; do
+    for f in "${work}"/Bad_Apple-"${WEIGHTS_VERSION}"-weights-home.tar.??; do
         [[ -f "${f}" ]] && home_parts+=("${f}")
     done
     [[ "${#home_parts[@]}" -gt 0 ]] || fail "no home weight parts were downloaded"
@@ -65,14 +70,14 @@ else
 
     echo "Extracting bundled 14B ANE tail weights..."
     runtime_parts=()
-    for f in "${work}"/Bad_Apple-"${VERSION}"-weights-runtime.tar.??; do
+    for f in "${work}"/Bad_Apple-"${WEIGHTS_VERSION}"-weights-runtime.tar.??; do
         [[ -f "${f}" ]] && runtime_parts+=("${f}")
     done
     [[ "${#runtime_parts[@]}" -gt 0 ]] || fail "no runtime weight parts were downloaded"
     for f in "${runtime_parts[@]}"; do cat "${f}"; done | tar -xf - -C "${RUNTIME_DIR}"
     rm -f "${runtime_parts[@]}"
 
-    printf '%s\n' "${VERSION}" > "${CONSOLE_HOME}/.bad_apple/weights.version"
+    printf '%s\n' "${WEIGHTS_VERSION}" > "${CONSOLE_HOME}/.bad_apple/weights.version"
     echo "Bundled Tri-Brain weights installed."
 fi
 

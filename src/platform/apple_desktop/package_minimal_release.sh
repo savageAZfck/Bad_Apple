@@ -446,11 +446,22 @@ if [[ -n "$(find "${PKG_DIR}/bad_apple/src" -type f ! -name '*.sh' ! -name '*.pl
 fi
 
 # Package all three brains' weights into split tar parts for the same
-# GitHub release, and put the manifest + installer in the main package.
-echo "Packaging all Tri-Brain weights into release parts..."
-"${REPO_ROOT}/src/platform/apple_desktop/package_weights.sh" "${VERSION}" "${BUILD_DIR}"
-install -m 644 "${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256" "${PKG_DIR}/weights.sha256"
+# GitHub release, or reuse the manifest from an earlier release when the
+# weights did not change (BADAPPLE_REUSE_WEIGHTS_FROM=1.1.0).
+WEIGHTS_FROM="${BADAPPLE_REUSE_WEIGHTS_FROM:-${VERSION}}"
+WEIGHTS_MANIFEST_NAME="Bad_Apple-${WEIGHTS_FROM}-weights.sha256"
+if [[ "${WEIGHTS_FROM}" == "${VERSION}" ]]; then
+    echo "Packaging all Tri-Brain weights into release parts..."
+    "${REPO_ROOT}/src/platform/apple_desktop/package_weights.sh" "${VERSION}" "${BUILD_DIR}"
+else
+    echo "Reusing Tri-Brain weights from v${WEIGHTS_FROM}..."
+    gh release download "v${WEIGHTS_FROM}" \
+        --repo "${BADAPPLE_RELEASES_REPO:-savageAZfck/bad-apple-releases}" \
+        --pattern "${WEIGHTS_MANIFEST_NAME}" --dir "${BUILD_DIR}" --clobber
+fi
+install -m 644 "${BUILD_DIR}/${WEIGHTS_MANIFEST_NAME}" "${PKG_DIR}/weights.sha256"
 install -m 755 "${REPO_ROOT}/src/platform/apple_desktop/install_release_weights.sh" "${PKG_DIR}/install_release_weights.sh"
+printf 'v%s\n' "${WEIGHTS_FROM}" > "${PKG_DIR}/weights.release"
 
 [[ ! -e "${ZIP_PATH}" && ! -L "${ZIP_PATH}" ]] || fail "refusing to replace existing ZIP: ${ZIP_PATH}"
 # CycloneDX SBOM: every resolved crate (with registry sha256) plus the
@@ -466,8 +477,8 @@ install -m 755 "${REPO_ROOT}/src/platform/apple_desktop/install_release_weights.
 
 cp -R "${PKG_DIR}" "${COMPAT_DIR}"
 ( cd "${BUILD_DIR}" && zip -r -y -9 "${COMPAT_ZIP}" "$(basename "${COMPAT_DIR}")" )
-weight_files=("$(basename "${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256")")
-for f in "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-home.tar."?? "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-runtime.tar."??; do
+weight_files=()
+for f in "${BUILD_DIR}/Bad_Apple-${VERSION}-weights.sha256" "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-home.tar."?? "${BUILD_DIR}/Bad_Apple-${VERSION}-weights-runtime.tar."??; do
     [[ -f "${f}" ]] && weight_files+=("$(basename "${f}")")
 done
 ( cd "${BUILD_DIR}" && shasum -a 256 "$(basename "${ZIP_PATH}")" "$(basename "${COMPAT_ZIP}")" "${weight_files[@]}" ) > "${CHECKSUMS}"
