@@ -987,6 +987,7 @@ final class PiperTTSClient {
     static let defaultVoice = ProcessInfo.processInfo.environment["BADAPPLE_TTS_VOICE"] ?? "Best"
     static let availableVoices = [
         "Best",
+        "Veracruz",
         "en_US-amy-medium",
         "Samantha",
         "com.apple.voice.compact.en-US.Samantha",

@@ -355,7 +355,12 @@ private final class TTSServer {
             throw TTSError.invalidRequest("text is empty after cleaning")
         }
 
-        let voiceName = request["voice"] as? String ?? defaultVoiceName
+        let requestedVoice = (request["voice"] as? String)?
+            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        let wantsDefault = requestedVoice.isEmpty
+            || requestedVoice.caseInsensitiveCompare("Best") == .orderedSame
+            || requestedVoice.caseInsensitiveCompare("Default") == .orderedSame
+        let voiceName = wantsDefault ? defaultVoiceName : requestedVoice
 
         // Word-based prosody. Long phrases are slowed down, short punchy
         // phrases stay natural, and the env var overrides everything.
@@ -397,14 +402,13 @@ private final class TTSServer {
             }
         }
 
-        // Prefer a local Piper ONNX model (neural TTS). Fall back to the native
-        // AVFoundation synthesizer only when no Piper voice is available.
+        // Try a neural voice engine selected by the voice name, then fall
+        // back to the native AVFoundation synthesizer.
         let outputURL: URL
         let result: SynthesisResult
         let sentenceSilence = sentenceSilenceFor(cleanText)
-        // Engine order: Piper amy (default — one consistent voice) with
-        // Parler/Kokoro available only when explicitly named, then
-        // AVFoundation fallback. (Parler on "Best" made every chunk a
+        // Engine order: Parler or Kokoro when the voice selects it, then
+        // Piper, then AVFoundation. (Parler on "Best" made every chunk a
         // different person via per-request sampling variance.)
         let parlerAttempt = synthesizeWithParlerIfAvailable(text: cleanText, voice: voiceName, outputURL: URL(fileURLWithPath: "/tmp/badapple_tts_\(UUID().uuidString).wav"))
         if let parlerResult = parlerAttempt, parlerResult.error == nil {
@@ -860,24 +864,23 @@ private final class TTSServer {
     }
 
     /// Kokoro voice plan: (voice, espeak lang) or nil when the request does
-    /// not target Kokoro. "Best"/"Default" prefer Kokoro when provisioned —
-    /// it is the most human engine we ship; explicit kokoro voice names
-    /// (ef_dora, af_heart, ...) and the "KokoroLatina" alias select it too.
+    /// not target Kokoro. Used for the "Veracruz" preset and explicit Kokoro
+    /// voice names (ef_dora, af_heart, ...).
     private func kokoroVoicePlan(for requested: String) -> (voice: String, lang: String)? {
         let name = requested.trimmingCharacters(in: .whitespacesAndNewlines)
         let lower = name.lowercased()
-        if lower == "kokorolatina" || lower == "latina" {
-            return ("ef_dora", "es")
+        if lower == "veracruz" {
+            // Warm, clearly feminine voice with regular American English.
+            return ("af_heart", "en-us")
         }
-        // "Best"/"Default" deliberately do not land here: Piper amy is the
-        // default voice (see parlerWanted). Kokoro is explicit-id opt-in.
-        // Kokoro voice ids look like "<langLetter>_<name>" (ef_dora, af_heart).
+        // Kokoro voice ids look like "<lang><gender>_<name>" (ef_dora, af_heart):
+        // the first letter selects the language.
         let langByLetter: [Character: String] = [
             "a": "en-us", "b": "en-gb", "e": "es", "f": "fr", "h": "hi",
             "i": "it", "j": "ja", "k": "ko", "p": "pt-br", "z": "cmn",
         ]
         let parts = name.split(separator: "_", omittingEmptySubsequences: false)
-        if parts.count == 2, parts[0].count == 1, let letter = parts[0].first, let lang = langByLetter[letter] {
+        if parts.count == 2, parts[0].count == 2, let letter = parts[0].first, let lang = langByLetter[letter] {
             return (name, lang)
         }
         return nil
@@ -889,7 +892,7 @@ private final class TTSServer {
     /// Override with $BADAPPLE_PARLER_DESCRIPTION (free-text style prompt).
     private var defaultParlerDescription: String {
         ProcessInfo.processInfo.environment["BADAPPLE_PARLER_DESCRIPTION"]
-            ?? "A beautiful young Latina woman in her late twenties speaks in a warm, sultry, breathy voice with a soft Mexican Spanish accent. Her tone is intimate, confident and alluring, like a Hollywood movie actress speaking quietly to someone close. She enunciates clearly and naturally."
+            ?? "A young Mexican American woman in her mid-twenties from Veracruz, Mexico, now living in the United States. She speaks English with a light, warm Veracruz Spanish accent blended with a natural American accent. Her voice is soft, breathy, playful, confident and alluring, with a relaxed youthful energy. She speaks clearly and naturally."
     }
 
     private func parlerModelDir() -> URL? {
@@ -904,12 +907,11 @@ private final class TTSServer {
     /// Parler is opt-in only (explicit Latina/parler aliases). It must NOT
     /// take the "Best" slot: per-request sampling makes the timbre drift
     /// chunk-to-chunk, so a streamed response sounds like several different
-    /// people. The default voice is Piper's en_US-amy-medium — one voice,
-    /// every chunk. Explicit Kokoro ids (ef_dora, af_heart, ...) still
-    /// route to Kokoro.
+    /// people. The default voice is set by the TTS agent config. Explicit
+    /// Kokoro ids (ef_dora, af_heart, ...) still route to Kokoro.
     private func parlerWanted(for requested: String) -> Bool {
         let lower = requested.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
-        return lower == "parlerlatina" || lower == "latina" || lower == "kokorolatina"
+        return lower == "parlerlatina" || lower == "latina"
     }
 
     private func synthesizeWithParlerIfAvailable(text: String, voice: String, outputURL: URL) -> SynthesisResult? {

@@ -7,9 +7,9 @@
 		<key>BADAPPLE_TTS_SOCKET</key>
 		<string>/tmp/badapple_tts.sock</string>
 		<key>BADAPPLE_TTS_VOICE</key>
-		<string>Best</string>
+		<string>Veracruz</string>
 		<key>BADAPPLE_TTS_LENGTH_SCALE</key>
-		<string>0.93</string>
+		<string>0.98</string>
 		<key>BADAPPLE_TTS_VOLUME</key>
 		<string>1.0</string>
 		<key>BADAPPLE_VOICES_DIR</key>

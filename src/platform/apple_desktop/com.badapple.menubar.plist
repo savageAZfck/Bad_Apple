@@ -22,6 +22,8 @@
         <string>__BADAPPLE_ROOT__/personas.json</string>
         <key>BADAPPLE_SOCKET_PATH</key>
         <string>/var/run/badapple/substrate_mlx.sock</string>
+        <key>BADAPPLE_TTS_VOICE</key>
+        <string>Veracruz</string>
         <key>BADAPPLE_MEMORY_ELEVATED</key>
         <string>__BADAPPLE_MEMORY_ELEVATED__</string>
         <key>BADAPPLE_MEMORY_UNHEALTHY</key>
