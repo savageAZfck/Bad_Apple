@@ -11,6 +11,9 @@ This file captures the project-specific commands and conventions learned while w
 - `BAD_APPLE.md` — Technical overview and live performance numbers.
 - `BAD_APPLE_BUYERS.md` — Buyer-facing pitch doc.
 - `personas.json` — Runtime persona packs (cali, wicket, genz, drill, midwest).
+- `vendor/coyote-lang/` — Vendored `coyote-lang` crate. `Cargo.toml` uses it as a path dependency for the optional `coyote` dep (`coyote-sys` feature, on by default) instead of a pinned git revision.
+- `benchmarks/` — `compiled_gemm/` (512×512×512 matrix multiply across C, C++, Rust, Java, C#, Python, Rattle, Coyote Metal and Coyote ANE/HWX) and `rattle_250k/` (250,000-line aggregation test). Each folder has its own README with files and reproduce steps; build outputs are git-ignored.
+- `badapple-video/` — HQ Bad Apple showcase render sources (`demo/render_hq.rs`, `demo/hq/*.rs`, `demo/gen_font_atlas.swift`), font atlases (`demo/fonts/*.bin`), and the 4K60 render; `badapple-video/build/` is git-ignored.
 
 ## Build
 
@@ -229,6 +232,12 @@ available.
 Secrets, emails, SSNs, phones, API keys, and long random tokens are redacted
 before writing.
 
+The menu bar's read-only status polls (`runtime status`, `health status`,
+`bad apple status`) are not attested as `meta_command` events, and the ledger
+tail shown to the model skips them. The ledger section of that tool output
+also adds a recent learning summary: the last dream dataset, the adopted or
+rejected adapter, and whether the adapter is applied to the running brain.
+
 ## IFY watchdog
 
 `badapple-ify` tails the ledger, verifies each new line's hash chain, learns
@@ -249,6 +258,9 @@ Env: `BADAPPLE_IFY=0` disables; `BADAPPLE_IFY_PHASE` forces a phase;
 `BADAPPLE_IFY_NARRATE=0` skips model narration; `BADAPPLE_IFY_INTERVAL`
 (15s default poll); `BADAPPLE_IFY_DIR`/`BADAPPLE_LEDGER` override paths
 (tests).
+
+The IFY findings shown to the model default to the last 24 hours, with a
+count of hidden older findings.
 
 ## Self red-team (generated probes)
 
@@ -1051,6 +1063,12 @@ osascript -e 'do shell script "cd /path/to/bad_apple && src/platform/apple_bridg
 
 The platform plists are templates using `__BADAPPLE_ROOT__`, `__CONSOLE_USER__`, `__CONSOLE_HOME__`, and `__CONSOLE_GROUP__` placeholders. `install_badapple_platform.sh` renders them at install time, so the same release can be installed from any path and any user.
 
+The default voice is the `Veracruz` preset: `BADAPPLE_TTS_VOICE=Veracruz` in
+`com.badapple.tts.plist` and `com.badapple.menubar.plist`, with
+`BADAPPLE_TTS_LENGTH_SCALE=0.98`. It resolves to Kokoro `af_heart` (`en-us`).
+Empty, `Best`, and `Default` voice requests resolve to the configured default
+voice. `Veracruz` is in the menu bar `availableVoices` list.
+
 ## Current generation settings
 
 Set in `src/platform/apple_bridge/com.badapple.mlx.plist`:
@@ -1070,6 +1088,7 @@ In `src/platform/apple_desktop/BadAppleEngineDaemon.swift` (the native `badapple
 - `BAD_APPLE.md` is the live technical doc; keep it in sync with the architecture and the latest benchmark numbers.
 - `BAD_APPLE_BUYERS.md` is the buyer-facing doc; commit it when the numbers change.
 - The 4B voice bundle has been removed in favor of the unified main brain; do not reintroduce it.
+- **Nested `for` ranges in `.cy` programs can clobber each other.** The pinned Coyote VM shares one `__hi` loop-bound slot across nested `for`-ranges, so the outer loop can read the wrong bound. Use `while` loops for nested iteration (see `coyote/cert.cy`).
 - `cargo fmt --check` is now clean; run `cargo fmt` and `cargo build --release` after Rust changes.
 - Verification: `cargo fmt --check && cargo clippy --release --tests && cargo test --release` must all pass before committing. There are 103 Rust unit tests and 15 integration tests across `tests/*.rs`.
 - `cargo build --release` may emit a future-incompatibility warning from `block v0.1.6` (a transitive dep of `metal 0.29`). It cannot be fixed without migrating `metal` to `objc2-metal`.

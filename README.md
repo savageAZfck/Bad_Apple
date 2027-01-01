@@ -234,7 +234,8 @@ brew install --cask bad-apple
 The cask installs the app, the bundled Piper neural voice runtime
 (`en_US-amy-medium`), and the brains' weights: 4B ANE, 8B GPU, and the 14B
 cortex. The installer downloads and verifies the weight archive parts from
-the same release automatically.
+the same release automatically. Voice output defaults to the `Veracruz`
+preset (Kokoro `af_heart`, `en-us`, length scale 0.98).
 
 ### Direct download
 
@@ -304,7 +305,8 @@ badapple CLI / menu bar / voice / dashboard (127.0.0.1:8787)
    └─ Air-gap certification self-audit
               │
               ▼
-   badapple-tts  (native TTS server; Piper voice, AVSpeech fallback)
+   badapple-tts  (native TTS server; default voice Veracruz — Kokoro af_heart,
+                 en-us; Piper and AVSpeech fallback)
 
 Independent verification & oversight:
    badapple-sovereign · badapple-respawn · badapple-tape · badapple-bulletin

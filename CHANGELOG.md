@@ -2,6 +2,42 @@
 
 All notable changes to Bad Apple are documented in this file.
 
+## [Unreleased]
+
+### Added
+- **Compiled GEMM and RATTLE 250k benchmark harnesses**
+  (`benchmarks/compiled_gemm/`, `benchmarks/rattle_250k/`): cross-language
+  sources, scripts, and captured result tables. The GEMM harness times
+  prebuilt artifacts and records compile time separately; the RATTLE 250k
+  folder is kept as the earlier aggregation test it supersedes.
+- **Bad Apple video showcase sources** (`badapple-video/`): HQ render
+  sources (Rust/Swift), font atlases, and the 4K60 showcase render.
+  `badapple-video/build/` is git-ignored.
+- **Recent learning summary in the ledger view**: the ledger section of the
+  model's tool output now lists the last dream dataset, the adopted or
+  rejected adapter, and whether the adapter is applied to the running brain.
+
+### Changed
+- **Default TTS voice is now `Veracruz`**, resolving to Kokoro `af_heart`
+  (`en-us`) with length scale `0.98`. `Best` and `Default` voice requests
+  resolve to the configured default voice, and Kokoro voice IDs parse
+  correctly. The TTS and menu bar plists default to `Veracruz`, and it is
+  listed in the menu voice choices.
+- **Ledger noise cut**: the menu bar's read-only status polls (`runtime
+  status`, `health status`, `bad apple status`) are no longer attested as
+  `meta_command` events, and ledger tails skip them. IFY findings shown to
+  the model default to the last 24 hours, with a count of hidden older
+  findings.
+- **`coyote-lang` is vendored**: the `coyote` dependency (optional
+  `coyote-sys` feature, on by default) now uses the crate at
+  `vendor/coyote-lang` as a path dependency instead of a pinned git revision.
+
+### Fixed
+- **Nested loop bounds in `.cy` cert checks**: nested `for` ranges in
+  `coyote/cert.cy` are replaced with `while` loops so the Coyote VM's shared
+  loop-bound slot can no longer clobber the outer range. The path traversal
+  check now runs in the self-contained cert tests.
+
 ## [0.9.2] — 2026-10-11
 
 ### Added

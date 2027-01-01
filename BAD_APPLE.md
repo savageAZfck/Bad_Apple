@@ -20,7 +20,7 @@ The shipped daemon plist pins `BADAPPLE_MAIN_MODEL=mlx-community/Qwen3-8B-4bit` 
 | Speculative draft (armed) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Resident draft model — proposes tokens, the main brain verifies; `BADAPPLE_SPECULATIVE_DRAFT` in the daemon plist |
 | Fast tier (config-gated) | `mlx-community/Qwen2.5-0.5B-Instruct-4bit` | ~0.3 GB | Optional instant-answer tier; needs `BADAPPLE_FAST_TIER=1` + `BADAPPLE_FAST_MODEL` set |
 | RAG embeddings | `BAAI/bge-small-en-v1.5` | small | Local sentence-transformer on CPU |
-| TTS voice | `Best` (default; resolves to first available Piper voice; bundled `en_US-amy-medium`) | small | Native TTS server (`badapple-tts`) |
+| TTS voice | `Veracruz` (default; resolves to Kokoro `af_heart`, `en-us`; `Best`/`Default` resolve to the configured default voice) | small | Native TTS server (`badapple-tts`) |
 
 All models are downloaded and cached on the Mac. At runtime, **no prompt, response, or action leaves the machine**.
 
@@ -101,7 +101,7 @@ Voice uses the main GPU brain (shipped default: Qwen3-8B-4bit). When fast tier i
 
 ## What Bad Apple can do
 
-Bad Apple is a private, on-device personal AGI for macOS. It runs an 8B Qwen 3 brain on Apple Silicon using MLX (code-level default: `mlx-community/Qwen3-8B-4bit`) — accelerated by an optional 0.5B draft and a reusable prompt-prefix KV cache — with other brains such as a 9B Qwen 3.5 switchable via the model registry. It answers questions, runs local tools, indexes files, watches conditions, holds standing orders, anticipates your calendar, guards the machine's perimeter, and speaks responses through a native TTS server (`badapple-tts`; default Piper voice, AVSpeech fallback). After the models are downloaded once, **no prompt, response, or action leaves the Mac**.
+Bad Apple is a private, on-device personal AGI for macOS. It runs an 8B Qwen 3 brain on Apple Silicon using MLX (code-level default: `mlx-community/Qwen3-8B-4bit`) — accelerated by an optional 0.5B draft and a reusable prompt-prefix KV cache — with other brains such as a 9B Qwen 3.5 switchable via the model registry. It answers questions, runs local tools, indexes files, watches conditions, holds standing orders, anticipates your calendar, guards the machine's perimeter, and speaks responses through a native TTS server (`badapple-tts`; default voice Veracruz — Kokoro `af_heart`, `en-us`; Piper and AVSpeech fallback). After the models are downloaded once, **no prompt, response, or action leaves the Mac**.
 
 When asked, it can say:
 
@@ -127,7 +127,7 @@ When asked, it can say:
 - **Persona packs** (`personas.json`): switch at runtime with `switch to <persona>`
 - **Teachable quips** with `teach <line>`
 - **Streaming output firewall** (Aho-Corasick blocklist) for PII, secrets, and custom patterns
-- **Hash-chained audit ledger** (`/var/lib/bad_apple/ledger.jsonl`) with PII redaction, plus a hardened sovereign copy (`ledger.sovereign.jsonl`) re-verified daily and anchored to Secure Enclave–signed checkpoints
+- **Hash-chained audit ledger** (`/var/lib/bad_apple/ledger.jsonl`) with PII redaction, plus a hardened sovereign copy (`ledger.sovereign.jsonl`) re-verified daily and anchored to Secure Enclave–signed checkpoints. The menu bar's read-only status polls (`runtime status`, `health status`, `bad apple status`) are not attested as `meta_command` events.
 - **Semantic cache** (`BAAI/bge-small-en-v1.5`) for instant repeated-answer hits
 - **Human-in-the-loop approvals** for destructive tools
 - **Council of Minds**: 14 deterministic strategist/financial seats vote on every gated action — passed votes execute under autopilot, failed votes escalate to the human; semantic `council <question>` sessions voice all seats; deliberations journaled on the ledger
@@ -230,7 +230,7 @@ Voice queries respect the selected persona and roast mode by passing `--persona 
 
 - `--speak` streams each sentence to the local **native TTS server** (`badapple-tts`) and plays with `afplay`
 - `⌘⇧⎋` or the Voice → Stop Speaking menu item interrupts any in-flight speech immediately and returns the mic to listening
-- Voice can be changed via `BADAPPLE_TTS_VOICE` (default `Best`, which resolves to the first available Piper voice; bundled voice is `en_US-amy-medium`)
+- Voice can be changed via `BADAPPLE_TTS_VOICE` (default `Veracruz`, which resolves to Kokoro `af_heart` with `en-us`; `Best` and `Default` resolve to the configured default voice; the bundled Piper voice is `en_US-amy-medium`)
 - `BADAPPLE_TTS_LENGTH_SCALE` and `BADAPPLE_TTS_VOLUME` control voice speed and volume
 - TTS server runs under `com.badapple.tts`
 
@@ -388,7 +388,7 @@ target/release/badapple -n 240 "Write me a poem about bare metal"
 | `BADAPPLE_PREFILL_STEP_SIZE` | `2048` (installer default on 16 GB) | Max tokens to prefill in one step |
 | `BADAPPLE_DFLASH_QUANTIZE_KV` | `1` | Quantize key/value cache |
 | `BADAPPLE_PROMPT_FILE` | `prompt.txt` | Hot-reloadable system prompt |
-| `BADAPPLE_TTS_VOICE` | `Best` | Resolves to first available Piper voice; bundled voice is `en_US-amy-medium` |
+| `BADAPPLE_TTS_VOICE` | `Veracruz` | Resolves to Kokoro `af_heart` (`en-us`); `Best`/`Default` resolve to the configured default voice |
 
 ---
 

@@ -14,6 +14,10 @@ One JSON object per line. Fields:
 | `prev_hash` | hex | previous entry's `hash`, or the genesis hash for the first entry |
 | `hash` | hex | HMAC-SHA256 of the canonical body (keyed by SLICKS key), or SHA-256 if no key |
 
+The daemon attests meta commands as `meta_command` events, but not the menu
+bar's read-only status polls (`runtime status`, `health status`, `bad apple
+status`). The ledger tail shown to the model also skips those polls.
+
 ## Chain construction
 
 ```
