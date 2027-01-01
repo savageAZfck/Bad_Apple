@@ -4408,13 +4408,21 @@ final class BadAppleToolExecutor: @unchecked Sendable {
         if wantLedger {
             sections.append(tailJsonlFile(
                 "/var/lib/bad_apple/ledger.jsonl",
-                limit: limit, filter: filter, label: "ledger"
+                limit: limit, filter: filter, label: "ledger",
+                skipStatusPolls: true,
+                keepStatusPolls: filter?.lowercased().contains("runtime status") ?? false
             ))
+            sections.append(recentLearningSummary())
         }
         if wantIfy {
+            // Findings from previous days are history, not active alarms.
+            // Showing old rate_spike lines as current makes the model report
+            // phantom spikes; keep the default window to the last 24 hours
+            // and state how many older findings were hidden.
             sections.append(tailJsonlFile(
                 NSHomeDirectory() + "/.bad_apple/ify/findings.jsonl",
-                limit: limit, filter: filter, label: "ify findings"
+                limit: limit, filter: filter, label: "ify findings",
+                maxAgeSeconds: 24 * 3600
             ))
         }
         if wantStrategies, let binary = badappleBinaryPath() {
@@ -4434,7 +4442,11 @@ final class BadAppleToolExecutor: @unchecked Sendable {
 
     /// Last `limit` lines of a JSONL file, optionally substring-filtered, each
     /// compacted to `HH:mm:ss type: detail` for prompt-sized consumption.
-    private func tailJsonlFile(_ path: String, limit: Int, filter: String?, label: String) -> String {
+    private func tailJsonlFile(
+        _ path: String, limit: Int, filter: String?, label: String,
+        skipStatusPolls: Bool = false, keepStatusPolls: Bool = false,
+        maxAgeSeconds: TimeInterval? = nil
+    ) -> String {
         // Read only the tail of the file — the ledger grows unboundedly and a
         // full read would scale with history instead of with `limit`.
         let tailBytes = 512 * 1024
@@ -4442,7 +4454,7 @@ final class BadAppleToolExecutor: @unchecked Sendable {
         if let fh = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) {
             defer { try? fh.close() }
             let size = (try? fh.seekToEnd()) ?? 0
-            let offset = size > tailBytes ? size - UInt64(tailBytes) : 0
+            let offset = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
             try? fh.seek(toOffset: offset)
             let data = fh.readDataToEndOfFile()
             text = String(data: data, encoding: .utf8) ?? ""
@@ -4455,11 +4467,110 @@ final class BadAppleToolExecutor: @unchecked Sendable {
             return "== \(label) ==\n(unavailable)"
         }
         var lines = text.split(separator: "\n", omittingEmptySubsequences: true).map(String.init)
+        if skipStatusPolls && !keepStatusPolls {
+            let pollPrompts: Set<String> = ["runtime status", "health status", "bad apple status"]
+            lines = lines.filter { line in
+                guard let data = line.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      (obj["type"] as? String) == "meta_command",
+                      let fields = obj["data"] as? [String: Any],
+                      let prompt = (fields["prompt"] as? String)?
+                        .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                else { return true }
+                return !pollPrompts.contains(prompt)
+            }
+        }
         if let filter, !filter.isEmpty {
             lines = lines.filter { $0.localizedCaseInsensitiveContains(filter) }
         }
+        var suppressedOlder = 0
+        if let maxAgeSeconds {
+            let cutoff = Date().timeIntervalSince1970 - maxAgeSeconds
+            let kept = lines.filter { line in
+                guard let data = line.data(using: .utf8),
+                      let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                      let ts = obj["ts"] as? Double
+                else { return true }
+                return ts >= cutoff
+            }
+            suppressedOlder = lines.count - kept.count
+            lines = kept
+        }
         let tail = lines.suffix(limit).map(compactJsonlLine)
-        return "== \(label) ==\n" + (tail.isEmpty ? "(none)" : tail.joined(separator: "\n"))
+        var out = "== \(label) ==\n" + (tail.isEmpty ? "(none)" : tail.joined(separator: "\n"))
+        if suppressedOlder > 0 {
+            out += "\n(\(suppressedOlder) older finding(s) suppressed — none newer than 24h)"
+        }
+        return out
+    }
+
+    /// Compact summary of the newest nightly-learning events from the ledger:
+    /// dream dataset curation, adapter adoption, application to the running
+    /// brain, and rejection. The model otherwise cannot tell "I learned last
+    /// night" from an empty meta-command tail.
+    private func recentLearningSummary() -> String {
+        let path = "/var/lib/bad_apple/ledger.jsonl"
+        let tailBytes = 2 * 1024 * 1024
+        var text = ""
+        if let fh = try? FileHandle(forReadingFrom: URL(fileURLWithPath: path)) {
+            defer { try? fh.close() }
+            let size = (try? fh.seekToEnd()) ?? 0
+            let offset = size > UInt64(tailBytes) ? size - UInt64(tailBytes) : 0
+            try? fh.seek(toOffset: offset)
+            let data = fh.readDataToEndOfFile()
+            text = String(data: data, encoding: .utf8) ?? ""
+            if offset > 0, let nl = text.firstIndex(of: "\n") {
+                text = String(text[text.index(after: nl)...])
+            }
+        }
+        guard !text.isEmpty else { return "== learning ==\n(unavailable)" }
+        var adopted: (line: Int, stamp: String, data: [String: Any])?
+        var applied: (line: Int, stamp: String)?
+        var rejected: (line: Int, stamp: String, data: [String: Any])?
+        var dataset: (line: Int, stamp: String, data: [String: Any])?
+        let lines = text.split(separator: "\n", omittingEmptySubsequences: true)
+        for (i, sub) in lines.enumerated() {
+            guard let data = sub.data(using: .utf8),
+                  let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+                  let type = obj["type"] as? String,
+                  let fields = obj["data"] as? [String: Any]
+            else { continue }
+            let stamp = (obj["ts"] as? String) ?? ""
+            switch type {
+            case "dream_adopted": adopted = (i, stamp, fields)
+            case "dream_applied": applied = (i, stamp)
+            case "dream_rejected": rejected = (i, stamp, fields)
+            case "dream_dataset": dataset = (i, stamp, fields)
+            default: break
+            }
+        }
+        var parts: [String] = ["== learning =="]
+        if let adopted {
+            let rows = adopted.data["rows"] ?? "?"
+            let iters = adopted.data["iters"] ?? "?"
+            let val = (adopted.data["val_loss"] as? String) ?? "?"
+            let amend = (adopted.data["amendment"] as? String) ?? "?"
+            parts.append("last dream adopted \(adopted.stamp): rows \(rows), iters \(iters), val_loss \(val), amendment \(amend)")
+            if applied == nil || applied!.line < adopted.line {
+                parts.append("staged in lora_adapters/dream — not yet applied to the running brain (loads on next model load)")
+            } else {
+                parts.append("applied to the running brain at \(applied!.stamp)")
+            }
+        } else {
+            parts.append("no dream adapter adopted in the recent ledger")
+        }
+        if let dataset {
+            let rows = dataset.data["rows"] ?? "?"
+            let skipped = dataset.data["skipped"] ?? "?"
+            parts.append("last dream dataset \(dataset.stamp): rows \(rows), skipped \(skipped)")
+        }
+        if let rejected {
+            let reason = (rejected.data["reason"] as? String) ?? "?"
+            parts.append("last dream rejected \(rejected.stamp): \(reason)")
+        }
+        let hasWeights = FileManager.default.fileExists(atPath: "/var/lib/bad_apple/lora_adapters/dream/adapters.safetensors")
+        parts.append("adapter weights present: \(hasWeights ? "yes" : "no")")
+        return parts.joined(separator: "\n")
     }
 
     private func compactJsonlLine(_ line: String) -> String {
@@ -4478,11 +4589,14 @@ final class BadAppleToolExecutor: @unchecked Sendable {
         let flat: [String: Any] = (obj["data"] as? [String: Any]) ?? obj
         var detail = ""
         for key in ["error", "detail", "summary", "observed", "prompt", "text",
-                    "tool", "action", "path", "id"] {
+                    "tool", "name", "action", "path", "reason", "amendment", "id"] {
             if let v = flat[key] as? String, !v.isEmpty {
                 detail = v
                 break
             }
+        }
+        if detail.isEmpty, let rows = flat["rows"] {
+            detail = "rows=\(rows)"
         }
         return String("\(stamp)\(type): \(detail)".prefix(200))
     }

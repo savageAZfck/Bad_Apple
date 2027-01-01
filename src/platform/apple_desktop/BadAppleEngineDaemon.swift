@@ -1170,9 +1170,16 @@ private func handleConnection(_ fd: Int32, secret: Data?) async {
     if let metaResponse = await handleMetaRequest(userPrompt) {
         // Meta commands (kill switch, autopilot, private mode, ears, persona
         // ops, direct tool phrasing) were previously unaudited — they never
-        // reach the engine's `query` event. Attest them here.
-        BadAppleEngine.shared.auditDaemonEvent(
-            type: "meta_command", data: ["prompt": userPrompt])
+        // reach the engine's `query` event. Attest them here — but not the
+        // menu bar's high-frequency read-only status polls, which otherwise
+        // flood the ledger (~175k entries) and bury real events such as the
+        // nightly dream adoption.
+        let poll = userPrompt.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let readOnlyStatusPolls: Set<String> = ["runtime status", "health status", "bad apple status"]
+        if !readOnlyStatusPolls.contains(poll) {
+            BadAppleEngine.shared.auditDaemonEvent(
+                type: "meta_command", data: ["prompt": userPrompt])
+        }
         writeQueue.sync {
             _ = writeJSON(fd, ["type": "done", "text": metaResponse, "metrics": makeMetrics()])
         }
