@@ -78,3 +78,11 @@ state-backup-*
 *.log
 *.connectome
 src/platform/apple_desktop/MLXInference/.build/
+
+# Local scratch, private notes, and downloaded dependencies
+/.cy-shadow/
+/.cy-shadow-private/
+/coyote_out/
+/orekit.jar
+/orekit.pom
+/badapple-video/build/
