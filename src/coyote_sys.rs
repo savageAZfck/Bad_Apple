@@ -4719,6 +4719,7 @@ host fn rt(s: str) -> str { return json_emit(json_parse(s)); }
     fn cert_cy_self_contained_checks_pass() {
         let mut vm = cy_vm("cert.cy");
         let names = [
+            "check_path_traversal_rejected",
             "check_tampered_ciphertext",
             "check_wrong_key",
             "check_replay_cache",

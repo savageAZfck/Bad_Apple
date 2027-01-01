@@ -96,12 +96,16 @@ host fn check_no_external_network_sockets() -> Json cap proc {
     let procs = find_badapple_processes();
     if len(procs) == 0 { return cert_ok("no_external_network_sockets"); }
     var failures = 0;
-    for i in 0..len(procs) {
+    // While-loops only: the pinned Coyote VM shares one "__hi" slot across
+    // nested for-ranges, so a nested for loop can clobber the outer bound.
+    var i = 0;
+    while i < len(procs) {
         let pid = line_pid(procs[i]);
         match sys_exec("lsof", ["-i", "-a", "-p", pid, "-n", "-P"]) {
             Json::Obj(r) => {
                 let conns = lines(jstr(r, "out"));
-                for j in 0..len(conns) {
+                var j = 0;
+                while j < len(conns) {
                     let conn = conns[j];
                     if find_sub(conn, "TCP *:") >= 0 || find_sub(conn, "TCP [::]:") >= 0 {
                         failures = failures + 1;
@@ -117,10 +121,12 @@ host fn check_no_external_network_sockets() -> Json cap proc {
                             }
                         }
                     }
+                    j = j + 1;
                 }
             }
             _ => { }
         }
+        i = i + 1;
     }
     if failures == 0 { return cert_ok("no_external_network_sockets"); }
     return cert_fail("no_external_network_sockets",
@@ -284,16 +290,22 @@ host fn check_wrong_key() -> Json cap crypto {
 host fn check_path_traversal_rejected() -> Json cap fs {
     // sanity — the probe paths all contain ".."
     let bad = ["../etc/passwd", "/tmp/../../etc/passwd", "~/.bad_apple/../.ssh/id_rsa"];
-    for i in 0..len(bad) {
+    // While-loops only: avoid the pinned Coyote VM's shared nested-for bound
+    // slot, which otherwise runs the outer loop past the 3-item list.
+    var i = 0;
+    while i < len(bad) {
         var found = false;
         let parts = split(bad[i], "/");
-        for j in 0..len(parts) {
+        var j = 0;
+        while j < len(parts) {
             if parts[j] == ".." { found = true; }
+            j = j + 1;
         }
         if !found {
             return cert_fail("path_traversal_is_rejected",
                 "test harness sanity: path contains ..: " + bad[i]);
         }
+        i = i + 1;
     }
     if find_binary("badapple-engine") != "" {
         return cert_ok("path_traversal_is_rejected");
