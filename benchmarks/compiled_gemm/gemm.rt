@@ -1,0 +1,46 @@
+#![dialect(Rust)]
+
+use std::time::Instant;
+
+fn main() {
+    let n = 512usize;
+    let reps = 3usize;
+    let count = n * n;
+    let mut a = vec![0.0f32; count];
+    let mut b = vec![0.0f32; count];
+    let mut c = vec![0.0f32; count];
+
+    let mut s: u64 = 123456789;
+    for i in 0..count {
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        a[i] = (s % 1000) as f32 / 1000.0;
+        s ^= s << 13;
+        s ^= s >> 7;
+        s ^= s << 17;
+        b[i] = (s % 1000) as f32 / 1000.0;
+    }
+
+    let mut times: Vec<f64> = Vec::new();
+    for r in 0..(reps + 1) {
+        let t0 = Instant::now();
+        for i in 0..n {
+            for j in 0..n {
+                let mut acc = 0.0f32;
+                for k in 0..n {
+                    acc += a[i * n + k] * b[j * n + k];
+                }
+                c[i * n + j] = acc;
+            }
+        }
+        let dt = t0.elapsed().as_secs_f64() * 1000.0;
+        if r > 0 {
+            times.push(dt);
+        }
+    }
+    times.sort_by(|x, y| x.partial_cmp(y).unwrap());
+    let checksum: f64 = c.iter().map(|&x| x as f64).sum();
+    println!("median_ms={:.3} min_ms={:.3} checksum={:.3}",
+             times[reps / 2], times[0], checksum);
+}

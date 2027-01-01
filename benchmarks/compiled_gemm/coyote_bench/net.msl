@@ -1,0 +1,35 @@
+// coyote gpu emit — main
+#include <metal_stdlib>
+#include <metal_simdgroup_matrix>
+using namespace metal;
+
+struct __CoyotePtrs { device char* p[131072]; };
+
+kernel void coyote_main_main(
+    device float* _out [[buffer(0)]],
+    device const float* b_a [[buffer(1)]],
+    device const float* b_b [[buffer(2)]],
+    uint2 gid2 [[thread_position_in_grid]],
+    uint2 lid2 [[thread_position_in_threadgroup]])
+{
+    threadgroup float As[32][17];
+    threadgroup float Bs[32][17];
+    uint lf = lid2.y*8 + lid2.x;
+    uint m0 = (gid2.y - lid2.y)*4;
+    uint n0 = (gid2.x - lid2.x)*4;
+    float acc[4][4];
+    for (uint i = 0; i < 4; ++i) for (uint j = 0; j < 4; ++j) acc[i][j] = 0.0f;
+    for (uint t = 0; t < 512; t += 16) {
+        for (uint i = 0; i < 8; ++i) { uint idx = lf + i*64; uint r = idx/16; uint c = idx%16;
+            As[r][c] = (m0 + r < 512 && t + c < 512) ? (b_a[(m0 + r)*512+(t + c)]) : 0.0f;
+            Bs[r][c] = (n0 + r < 512 && t + c < 512) ? (b_b[(n0 + r)*512+(t + c)]) : 0.0f;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (uint kk = 0; kk < 16; ++kk) {
+            float av[4], bv[4]; for (uint i = 0; i < 4; ++i) { av[i] = As[lid2.y*4+i][kk]; bv[i] = Bs[lid2.x*4+i][kk]; }
+            for (uint i = 0; i < 4; ++i) for (uint j = 0; j < 4; ++j) acc[i][j] += av[i]*bv[j];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (uint i = 0; i < 4; ++i) for (uint j = 0; j < 4; ++j) { uint m = m0 + lid2.y*4 + i; uint n = n0 + lid2.x*4 + j; if (m < 512 && n < 512) _out[(m)*512+(n)] = (acc[i][j]); }
+}
